@@ -1,69 +1,111 @@
-import Image from "next/image";
+import Link from 'next/link';
+import { Crown, Play, Shield, Sparkles, Swords } from 'lucide-react';
+import AuthForm from '@/components/AuthForm';
+import LiveKingdomLoader from '@/components/LiveKingdomLoader';
+import { createClient, hasSupabaseEnv } from '@/lib/supabase/server';
 
-export default function Home() {
+export const dynamic = 'force-dynamic';
+
+export default async function HomePage() {
+  let user: { id: string; email?: string | null } | null = null;
+
+  if (hasSupabaseEnv()) {
+    try {
+      const supabase = await createClient();
+      const { data } = await supabase.auth.getUser();
+      if (data?.user) {
+        user = { id: data.user.id, email: data.user.email };
+      }
+    } catch {
+      user = null;
+    }
+  }
+
+  if (user) {
+    return <LiveKingdomLoader userEmail={user.email} />;
+  }
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
+    <div className="mx-auto flex min-h-dvh max-w-5xl flex-col items-center justify-center px-4 py-10">
+      <div className="grid w-full grid-cols-1 gap-8 md:grid-cols-12 md:items-center">
+        <div className="space-y-4 text-center md:col-span-7 md:text-left">
+          <div className="inline-flex items-center gap-2 rounded-full border border-amber-300 bg-amber-100/90 px-3 py-1 text-xs font-bold text-amber-900">
+            <Crown className="h-3.5 w-3.5" />
+            Kerajaan Habit
+          </div>
+          <h1 className="text-3xl font-extrabold leading-tight tracking-tight text-[#332318] sm:text-5xl">
+            Jadilah Raja di kerajaan kebiasaan Nusantara.
           </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+          <p className="text-sm leading-relaxed text-[#624932] sm:text-base">
+            Ubah rutinitas harian menjadi kampanye 30, 60, atau 90 hari dalam
+            peta pixel art yang hidup. Setiap progres memperkuat benteng,
+            menyalakan menara, dan menumbuhkan monumen sejarah permanen.
           </p>
+
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1 md:justify-start">
+            <Link
+              href="/demo"
+              id="try-demo-cta"
+              className="wood-button inline-flex items-center gap-2 rounded-xl border-2 border-amber-800 bg-[#b45309] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#994507]"
+            >
+              <Play className="h-4 w-4" />
+              Coba Mode Demo Sekarang
+            </Link>
+            <div className="flex items-center gap-2">
+              {['vizier', 'commander', 'ustad', 'scientist'].map((id) => (
+                <img
+                  key={id}
+                  src={`/advisors/${id}.jpg`}
+                  alt={`Potret penasihat ${id}`}
+                  width={36}
+                  height={36}
+                  className="pixelated h-9 w-9 rounded-lg border-2 border-[#c9b08c] object-cover shadow-sm"
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5 pt-2 text-left">
+            <div className="wood-card rounded-xl p-3">
+              <Swords className="h-4 w-4 text-amber-700" />
+              <p className="mt-1 text-xs font-bold text-[#332318]">
+                Anti-Burnout
+              </p>
+              <p className="text-[11px] text-[#70553c]">
+                Terlewat hanya -1, maks -3 saat absen
+              </p>
+            </div>
+            <div className="wood-card rounded-xl p-3">
+              <Shield className="h-4 w-4 text-sky-700" />
+              <p className="mt-1 text-xs font-bold text-[#332318]">
+                Gencatan
+              </p>
+              <p className="text-[11px] text-[#70553c]">
+                Perisai biru 3x per bulan
+              </p>
+            </div>
+            <div className="wood-card rounded-xl p-3">
+              <Sparkles className="h-4 w-4 text-emerald-700" />
+              <p className="mt-1 text-xs font-bold text-[#332318]">
+                Dewan AI
+              </p>
+              <p className="text-[11px] text-[#70553c]">
+                Gemini + 4 sudut pandang
+              </p>
+            </div>
+          </div>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+
+        <div className="wood-card rounded-2xl p-5 sm:p-6 md:col-span-5">
+          <h2 className="text-lg font-extrabold text-[#332318]">
+            Masuk / Daftar
+          </h2>
+          <p className="mt-0.5 mb-4 text-xs text-[#70553c]">
+            Masuk untuk menyimpan progres kerajaan ke Supabase.
+          </p>
+          <AuthForm />
         </div>
-      </main>
+      </div>
     </div>
   );
 }

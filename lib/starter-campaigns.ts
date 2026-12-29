@@ -1,0 +1,277 @@
+import { computeCastleLevel, getLocalDateString, getLocalMonthString } from './dates';
+import type { Campaign, DialoguePool, KingdomStateResponse } from './types';
+
+export interface StarterCampaignTemplate {
+  habit_text: string;
+  counter_bad_habit: string | null;
+  archetype: Campaign['archetype'];
+  lead_advisor: Campaign['lead_advisor'];
+  lore_name: string;
+  lore_desc: string;
+  visual_change_done: string;
+  visual_change_miss: string;
+  target_days: 30 | 60 | 90;
+  progress_days: number;
+  dialogue_pool: DialoguePool;
+}
+
+export const STARTER_CAMPAIGNS: StarterCampaignTemplate[] = [
+  {
+    habit_text: 'Tidur sebelum jam 21.00',
+    counter_bad_habit: 'Begadang',
+    archetype: 'threat',
+    lead_advisor: 'commander',
+    lore_name: 'Hantu Begadang Gerbang Selatan',
+    lore_desc:
+      'Sosok ungu dari rawa malam selalu menguji gerbang selatan saat Baginda terjaga terlalu larut. Tidur lebih awal melemahkan mereka sampai lenyap.',
+    visual_change_done:
+      'Cahaya obor gerbang selatan menyala terang dan Hantu Begadang mundur menjauh.',
+    visual_change_miss:
+      'Hantu Begadang merayap lebih dekat ke gerbang sementara warga terlihat mengantuk.',
+    target_days: 30,
+    progress_days: 6,
+    dialogue_pool: {
+      commander: {
+        done: [
+          'Mantap, Baginda! Gerbang selatan kembali kokoh dan pasukan tidur nyenyak malam ini.',
+          'Istirahat tepat waktu membuat tenaga besok berlipat ganda. Hantu Begadang langsung kocar-kacir.',
+        ],
+        miss: [
+          'Semalam penjaga agak goyah, Baginda. Tidak apa, hanya mundur satu langkah dan malam ini kita rebut kembali.',
+          'Tubuh yang lelah mudah tersandung, tapi Baginda belum kalah. Mari rapatkan barisan lebih awal malam ini.',
+        ],
+        monument:
+          'Luar biasa! Gerbang selatan kini bersih dari Hantu Begadang dan prasasti emas berdiri megah di pelataran.',
+      },
+      vizier: {
+        done: [
+          'Keputusan bijak menutup hari lebih awal. Pikiran Baginda esok pagi akan jauh lebih jernih.',
+          'Rakyat pun merasa tenang melihat lampu istana padam tepat waktu.',
+        ],
+        miss: [
+          'Jangan terlalu keras pada diri sendiri, Baginda. Besok kita atur ulang irama malam agar lebih nyaman.',
+          'Satu malam yang terlewat hanyalah jeda kecil dalam perjalanan panjang kerajaan.',
+        ],
+        monument:
+          'Tiga puluh malam yang teratur telah melahirkan tradisi baru di istana. Monumen ini menjadi bukti keteguhan Baginda.',
+      },
+      ustad: {
+        done: [
+          'Alhamdulillah, tidur lebih awal memudahkan kita bangun dengan hati lapang di waktu subuh.',
+          'Tubuh punya hak untuk beristirahat, dan malam ini Baginda menunaikannya dengan baik.',
+        ],
+        miss: [
+          'Semoga malam ini dimudahkan untuk rehat lebih cepat. Setiap esok selalu membawa kesempatan memperbaiki niat.',
+          'Kita mulai lagi dengan tenang tanpa menyalahkan diri. Istirahat yang cukup bagian dari ikhtiar.',
+        ],
+        monument:
+          'Semoga ketekunan menjaga malam ini membawa berkah dan kesehatan berkepanjangan bagi Baginda.',
+      },
+      scientist: {
+        done: [
+          'Ritme sirkadian Baginda sangat menyukai konsistensi ini. Memori dan fokus besok akan meningkat pesat.',
+          'Data istana jelas menunjukkan sinyal kantuk yang selaras saat lampu dipadamkan tepat waktu.',
+        ],
+        miss: [
+          'Satu malam kurang tidur hanya menggeser jam biologis sedikit. Kurangi layar sejam lebih awal malam ini.',
+          'Kemajuan tetap terjaga dan tidak kembali ke nol. Fokus pada pemicu kecil seperti menaruh ponsel jauh dari kasur.',
+        ],
+        monument:
+          'Eksperimen tiga puluh hari berhasil tuntas. Pola tidur teratur kini terpatri rapi sebagai jalur kebiasaan otomatis.',
+      },
+    },
+  },
+  {
+    habit_text: 'Membaca buku 20 menit setiap hari',
+    counter_bad_habit: 'Scrolling tanpa arah',
+    archetype: 'tower',
+    lead_advisor: 'scientist',
+    lore_name: 'Menara Cendekia Nusantara',
+    lore_desc:
+      'Setiap halaman yang selesai dibaca menambah satu susunan batu bata di menara barat. Pengetahuan membuat kerajaan selalu selangkah di depan.',
+    visual_change_done:
+      'Lentera biru hangat menyala di jendela Menara Cendekia dan bata baru tersusun rapi.',
+    visual_change_miss:
+      'Menara Cendekia tampak sunyi sebentar dan catatan bintang tertunda satu malam.',
+    target_days: 30,
+    progress_days: 9,
+    dialogue_pool: {
+      scientist: {
+        done: [
+          'Hebat, Baginda! Satu tingkat bata pengetahuan baru berhasil ditambahkan ke Menara Cendekia.',
+          'Dua puluh menit fokus penuh jauh lebih tajam dibanding berjam-jam layar tanpa arah.',
+        ],
+        miss: [
+          'Tidak masalah jika hari ini sibuk. Besok cukup buka buku dan baca satu paragraf untuk menyalakan kembali ritmenya.',
+          'Progres hanya turun satu hari, fondasi menara tetap berdiri tegak menunggu Baginda kembali.',
+        ],
+        monument:
+          'Menara Cendekia telah mencapai puncaknya! Monumen ini merayakan rasa ingin tahu yang tak pernah padam.',
+      },
+      vizier: {
+        done: [
+          'Wawasan baru memperluas cara Baginda menimbang perkara. Kerajaan beruntung memiliki pemimpin yang gemar belajar.',
+          'Suasana ruang baca terasa begitu hangat setiap kali lembar buku dibuka dengan tenang.',
+        ],
+        miss: [
+          'Ada hari ketika tenaga pikiran memang terbatas. Beri ruang sejenak lalu kembali menyapa buku besok.',
+          'Buku yang setia tidak pernah marah menunggu. Satu halaman besok sudah cukup berarti.',
+        ],
+        monument:
+          'Dari dua puluh menit sederhana lahir kebijaksanaan besar. Seluruh dewan memberi hormat pada ketekunan Baginda.',
+      },
+      commander: {
+        done: [
+          'Strategi tajam lahir dari kepala yang tenang. Bacaan hari ini menajamkan keputusan Baginda.',
+          'Warga di bukit barat bahkan ikut bangga melihat menara semakin tinggi.',
+        ],
+        miss: [
+          'Istirahat sejenak boleh, Baginda. Besok kita sambung lagi penjagaan di Menara Cendekia.',
+          'Hanya mundur satu anak tangga, tidak mengulang dari dasar. Tetap semangat!',
+        ],
+        monument:
+          'Menara barat kini menjulang setinggi awan. Tak ada lagi kebingungan yang mudah mengguncang benteng kita.',
+      },
+      ustad: {
+        done: [
+          'Ilmu yang dibaca dengan niat baik menjadi pelita bagi langkah sendiri maupun sesama.',
+          'Membaca sejenak setiap hari menenangkan batin dari hiruk pikuk kabar dunia.',
+        ],
+        miss: [
+          'Tidak mengapa terlewat hari ini. Mari niatkan lagi besok untuk mengambil hikmah meski beberapa baris saja.',
+          'Perjalanan mencari ilmu selalu penuh kelokan, namun Allah mencintai amalan yang terus dijaga.',
+        ],
+        monument:
+          'Alhamdulillah, kebiasaan membaca kini mengakar kuat. Semoga setiap ilmu yang terkumpul membawa manfaat luas.',
+      },
+    },
+  },
+  {
+    habit_text: 'Dzikir & refleksi tenang 10 menit pagi',
+    counter_bad_habit: 'Tergesa-gesa di pagi hari',
+    archetype: 'garden',
+    lead_advisor: 'ustad',
+    lore_name: 'Taman Surau Embun Pagi',
+    lore_desc:
+      'Sepuluh menit hening sebelum memulai kesibukan membuat bunga melati dan pepohonan di sekitar surau timur tumbuh makin rimbun.',
+    visual_change_done:
+      'Bunga baru bermekaran di Taman Surau dan cahaya pagi menyinari atap joglo dengan lembut.',
+    visual_change_miss:
+      'Taman Surau tetap teduh, hanya embun pagi sempat berlalu sebelum disapa.',
+    target_days: 60,
+    progress_days: 12,
+    dialogue_pool: {
+      ustad: {
+        done: [
+          'Hati yang diawali dengan dzikir dan syukur membuat seluruh hari terasa lebih ringan, Baginda.',
+          'Taman surau berseri pagi ini. Semoga ketenangan ini menemani setiap keputusan Baginda.',
+        ],
+        miss: [
+          'Pagi yang padat memang kerap terjadi. Besok cukup mulai dengan tiga tarikan napas tenang dan syukur.',
+          'Tidak perlu cemas karena kehilangan satu hari. Pintu ketenangan selalu terbuka setiap fajar tiba.',
+        ],
+        monument:
+          'Enam puluh fajar yang teduh kini abadi sebagai monumen di pelataran. Semoga berkahnya tak pernah putus.',
+      },
+      vizier: {
+        done: [
+          'Kejernihan pagi hari adalah bekal terbaik sebelum menghadapi hiruk pikuk istana.',
+          'Warga yang melintas di taman tampak lebih ramah dan ringan langkahnya hari ini.',
+        ],
+        miss: [
+          'Bila pagi terasa terburu-buru, Baginda bisa mengambil jeda lima menit di sore hari untuk menata hati.',
+          'Keseimbangan batin dibangun perlahan. Esok pagi kita mulai lagi dengan lembut.',
+        ],
+        monument:
+          'Taman Surau kini menjadi jantung kedamaian kerajaan. Sungguh pencapaian batin yang luar biasa.',
+      },
+      commander: {
+        done: [
+          'Ketenangan di awal hari membuat prajurit tetap tangguh saat badai datang. Mantap, Baginda!',
+          'Pemimpin yang tenang jauh lebih sulit digoyahkan dibanding pemimpin yang terburu-buru.',
+        ],
+        miss: [
+          'Satu pagi terlewat tidak meruntuhkan taman ini. Besok kita siaga kembali sejak matahari terbit.',
+          'Tetap tegak, Baginda. Pengurangan satu hari jauh dari kekalahan.',
+        ],
+        monument:
+          'Benteng fisik dan batin Baginda kini menyatu kuat. Monumen emas ini pantas dikenang sepanjang masa.',
+      },
+      scientist: {
+        done: [
+          'Jeda tenang sepuluh menit terbukti menurunkan hormon stres dan menjaga kestabilan fokus seharian.',
+          'Kebiasaan jangkar di pagi hari sangat efektif menarik kebiasaan baik lainnya ikut berjalan.',
+        ],
+        miss: [
+          'Jika jadwal pagi berubah, tempelkan kebiasaan ini tepat setelah bangun atau minum air agar lebih mudah teringat.',
+          'Data menunjukkan pemulihan cepat jauh lebih penting daripada kesempurnaan tanpa cela.',
+        ],
+        monument:
+          'Enam puluh hari cukup kuat untuk membentuk sirkuit ketenangan yang stabil di otak Baginda.',
+      },
+    },
+  },
+];
+
+export function createDemoState(timezone = 'Asia/Jakarta'): KingdomStateResponse {
+  const today = getLocalDateString(timezone);
+  const currentMonth = getLocalMonthString(timezone);
+  const kingdomId = 'demo-kingdom-1';
+  const userId = 'demo-user';
+
+  const campaigns: Campaign[] = STARTER_CAMPAIGNS.map((tpl, idx) => ({
+    id: `demo-campaign-${idx + 1}`,
+    user_id: userId,
+    kingdom_id: kingdomId,
+    habit_text: tpl.habit_text,
+    counter_bad_habit: tpl.counter_bad_habit,
+    archetype: tpl.archetype,
+    lead_advisor: tpl.lead_advisor,
+    lore_name: tpl.lore_name,
+    lore_desc: tpl.lore_desc,
+    visual_change_done: tpl.visual_change_done,
+    visual_change_miss: tpl.visual_change_miss,
+    progress_days: tpl.progress_days,
+    target_days: tpl.target_days,
+    status: 'active',
+    dialogue_pool: tpl.dialogue_pool,
+    completed_at: null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  }));
+
+  const monuments = [
+    {
+      id: 'demo-monument-1',
+      user_id: userId,
+      kingdom_id: kingdomId,
+      campaign_id: 'demo-completed-1',
+      lore_name: 'Tugu Air Pagi Nusantara',
+      habit_text: 'Minum 2 gelas air putih setelah bangun',
+      target_days: 30 as const,
+      completed_date: today,
+      created_at: new Date().toISOString(),
+    },
+  ];
+
+  return {
+    kingdom: {
+      id: kingdomId,
+      user_id: userId,
+      kingdom_name: 'Kerajaan Majapahit Mini',
+      timezone,
+      truce_tokens: 3,
+      truce_reset_month: currentMonth,
+      active_truce_date: null,
+      last_rollover_date: today,
+    },
+    campaigns,
+    todayLogs: [],
+    recentLogs: [],
+    monuments,
+    latestCouncilSummary: null,
+    today,
+    castleLevel: computeCastleLevel(campaigns, monuments),
+    rolloverSummary: null,
+  };
+}
