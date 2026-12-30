@@ -271,6 +271,7 @@ export interface InterpretHabitInput {
   frequencyType?: FrequencyType;
   intervalDays?: number;
   weeklyTarget?: number;
+  dailyTarget?: number;
 }
 
 export async function interpretHabit({
@@ -279,11 +280,13 @@ export async function interpretHabit({
   frequencyType = 'daily',
   intervalDays = 1,
   weeklyTarget = 1,
+  dailyTarget = 1,
 }: InterpretHabitInput): Promise<HabitInterpretation> {
   const cleanHabit = habitText.trim().slice(0, 140);
-  const clampedTarget = Math.min(365, Math.max(4, Math.round(targetPoints || 30)));
+  const clampedTarget = Math.min(3650, Math.max(4, Math.round(targetPoints || 30)));
   const cleanInterval = Math.max(1, Math.round(intervalDays || 1));
-  const cleanWeekly = Math.min(7, Math.max(1, Math.round(weeklyTarget || 1)));
+  const cleanWeekly = Math.min(14, Math.max(1, Math.round(weeklyTarget || 1)));
+  const cleanDaily = Math.min(10, Math.max(1, Math.round(dailyTarget || 1)));
 
   if (!process.env.GEMINI_API_KEY) {
     return buildFallbackInterpretation(
@@ -299,9 +302,12 @@ export async function interpretHabit({
     frequencyType === 'every_n_days'
       ? `Tiap ${cleanInterval} hari sekali`
       : frequencyType === 'weekly'
-        ? `Mingguan (${cleanWeekly}x seminggu, Senin sampai Minggu)`
-        : 'Harian';
-  const unitLabel = frequencyType === 'daily' ? 'hari' : 'sesi';
+        ? `Mingguan (${cleanWeekly}x seminggu, Senin sampai Minggu, boleh >1x sehari)`
+        : cleanDaily > 1
+          ? `Harian (${cleanDaily}x sesi per hari)`
+          : 'Harian';
+  const unitLabel =
+    frequencyType === 'daily' ? (cleanDaily > 1 ? 'poin' : 'hari') : 'sesi';
 
   const prompt = `Input habit baru dari Baginda Raja: "${cleanHabit}"
 Frekuensi: ${freqLabel}

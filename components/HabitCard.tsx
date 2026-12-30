@@ -8,6 +8,7 @@ import {
   Flower2,
   Ghost,
   Lock,
+  MapPin,
   Shield,
   Sparkles,
   Swords,
@@ -20,6 +21,7 @@ import {
   formatShortIndonesianDate,
   getCampaignStartDate,
   getFrequencyBadgeLabel,
+  getLogCompletedCount,
   getProgressUnitLabel,
   getRunningDayNumber,
 } from '@/lib/dates';
@@ -35,6 +37,7 @@ interface HabitCardProps {
   busy?: boolean;
   onCheckIn: (campaign: Campaign, status: 'done' | 'miss') => void;
   onArchive: (campaign: Campaign) => void;
+  onInspect: (campaign: Campaign) => void;
 }
 
 function ArchetypeIcon({ archetype }: { archetype: Campaign['archetype'] }) {
@@ -61,6 +64,7 @@ export default function HabitCard({
   busy = false,
   onCheckIn,
   onArchive,
+  onInspect,
 }: HabitCardProps) {
   const arch = ARCHETYPE_META[campaign.archetype];
   const advisor = ADVISORS[campaign.lead_advisor];
@@ -68,6 +72,10 @@ export default function HabitCard({
     100,
     Math.round((campaign.progress_days / Math.max(1, campaign.target_days)) * 100)
   );
+
+  const frequencyType = campaign.frequency_type || 'daily';
+  const dailyTarget = Math.min(10, Math.max(1, campaign.daily_target || 1));
+  const weeklyTarget = Math.min(14, Math.max(1, campaign.weekly_target || 1));
 
   const visualStage =
     campaign.visual_stage ??
@@ -82,45 +90,63 @@ export default function HabitCard({
   const runningDay = getRunningDayNumber(startDate, today);
   const estimatedEndDate = computeEstimatedEndDate(campaign, timezone);
   const freqLabel = getFrequencyBadgeLabel(campaign);
-  const unitLabel = getProgressUnitLabel(campaign.frequency_type || 'daily');
+  const unitLabel = getProgressUnitLabel(frequencyType, dailyTarget);
 
   const todayStatus = campaign.today_status ?? todayLog?.status ?? null;
-  const cycleDoneCount = campaign.cycle_done_count ?? 0;
-  const isLocked = Boolean(todayStatus !== null || campaign.cycle_completed);
+  const todayCount =
+    typeof campaign.today_count === 'number'
+      ? campaign.today_count
+      : todayLog
+        ? getLogCompletedCount(todayLog)
+        : 0;
+  const cycleDoneCount = campaign.cycle_done_count ?? todayCount;
 
-  let lockedBannerText: string | null = null;
-  let lockedBannerTone =
-    'border-emerald-300 bg-emerald-50 text-emerald-950';
+  const isMultiDaily = frequencyType === 'daily' && dailyTarget > 1;
+  const isWeekly = frequencyType === 'weekly';
 
-  if (todayStatus === 'done') {
-    lockedBannerText = `Selesai pada ${formatShortIndonesianDate(today)}`;
-    lockedBannerTone = 'border-emerald-300 bg-emerald-50 text-emerald-950';
-  } else if (todayStatus === 'miss') {
-    lockedBannerText = `Terlewat pada ${formatShortIndonesianDate(today)}`;
-    lockedBannerTone = 'border-rose-300 bg-rose-50 text-rose-950';
+  // Determine whether Done & Miss are locked individually
+  const isHardLocked = todayStatus === 'miss' || todayStatus === 'truce';
+  const isDoneLocked =
+    isHardLocked ||
+    (frequencyType === 'daily' && todayCount >= dailyTarget) ||
+    (frequencyType === 'every_n_days' && cycleDoneCount >= 1) ||
+    (isWeekly && cycleDoneCount >= weeklyTarget);
+  const isMissLocked =
+    isDoneLocked ||
+    todayCount > 0 ||
+    (frequencyType === 'every_n_days' && Boolean(campaign.cycle_completed));
+
+  let statusBannerText: string | null = null;
+  let statusBannerTone = 'border-emerald-300 bg-emerald-50 text-emerald-950';
+
+  if (todayStatus === 'miss') {
+    statusBannerText = `Terlewat pada ${formatShortIndonesianDate(today)}`;
+    statusBannerTone = 'border-rose-300 bg-rose-50 text-rose-950';
   } else if (todayStatus === 'truce') {
-    lockedBannerText = `Dilindungi Gencatan (${formatShortIndonesianDate(today)})`;
-    lockedBannerTone = 'border-sky-300 bg-sky-50 text-sky-950';
-  } else if (
-    campaign.frequency_type === 'every_n_days' &&
-    campaign.cycle_completed
-  ) {
-    lockedBannerText = `Siklus aman · Jadwal berikut: ${formatShortIndonesianDate(campaign.next_due_date || today)}`;
-    lockedBannerTone = 'border-emerald-300 bg-emerald-50 text-emerald-950';
-  } else if (campaign.frequency_type === 'weekly' && campaign.cycle_completed) {
-    lockedBannerText = `Kuota minggu ini tuntas (${cycleDoneCount}/${campaign.weekly_target}) · Reset Senin`;
-    lockedBannerTone = 'border-emerald-300 bg-emerald-50 text-emerald-950';
+    statusBannerText = `Dilindungi Gencatan (${formatShortIndonesianDate(today)})`;
+    statusBannerTone = 'border-sky-300 bg-sky-50 text-sky-950';
+  } else if (frequencyType === 'daily' && todayCount >= dailyTarget) {
+    statusBannerText = isMultiDaily
+      ? `Tuntas hari ini (${todayCount}/${dailyTarget}) · ${formatShortIndonesianDate(today)}`
+      : `Selesai pada ${formatShortIndonesianDate(today)}`;
+  } else if (isMultiDaily && todayCount > 0 && todayCount < dailyTarget) {
+    statusBannerText = `Poin parsial aman (+${todayCount}/${dailyTarget} hari ini, tanpa penalti)`;
+    statusBannerTone = 'border-amber-300 bg-amber-50 text-amber-950';
+  } else if (frequencyType === 'every_n_days' && isDoneLocked) {
+    statusBannerText = `Siklus aman · Jadwal berikut: ${formatShortIndonesianDate(campaign.next_due_date || today)}`;
+  } else if (isWeekly && cycleDoneCount >= weeklyTarget) {
+    statusBannerText = `Kuota minggu ini tuntas (${cycleDoneCount}/${weeklyTarget}) · Reset Senin`;
   }
 
   return (
     <article
       className={`wood-card rounded-2xl p-3.5 transition ${
-        todayStatus === 'done'
+        isDoneLocked && todayStatus === 'done'
           ? 'ring-2 ring-emerald-500/40'
           : todayStatus === 'truce'
             ? 'ring-2 ring-sky-400/50'
-            : campaign.cycle_completed
-              ? 'ring-1 ring-emerald-400/40'
+            : isMultiDaily && todayCount > 0
+              ? 'ring-1 ring-amber-400/60'
               : ''
       }`}
     >
@@ -150,8 +176,17 @@ export default function HabitCard({
           <h3 className="mt-1.5 text-sm font-extrabold leading-snug text-[#332318]">
             {campaign.habit_text}
           </h3>
-          <p className="mt-0.5 text-[11px] font-medium text-[#75583e]">
-            {campaign.lore_name}
+          <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[#75583e]">
+            <span>{campaign.lore_name}</span>
+            {typeof campaign.grid_x === 'number' && typeof campaign.grid_y === 'number' && (
+              <button
+                type="button"
+                onClick={() => onInspect(campaign)}
+                className="inline-flex items-center gap-0.5 rounded bg-[#f5eada] px-1.5 py-0.5 text-[9px] font-bold text-[#5c3e26] hover:bg-amber-100"
+              >
+                <MapPin className="h-2.5 w-2.5" />({campaign.grid_x}, {campaign.grid_y})
+              </button>
+            )}
           </p>
 
           {/* Timeline Metadata */}
@@ -168,13 +203,41 @@ export default function HabitCard({
             <span>Target: {formatShortIndonesianDate(estimatedEndDate)}</span>
           </div>
 
-          {/* Non-daily Cycle Pill */}
-          {campaign.frequency_type === 'weekly' && (
-            <p className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-teal-200 bg-teal-50 px-2 py-0.5 text-[10px] font-bold text-teal-900">
-              Minggu ini: {cycleDoneCount}/{campaign.weekly_target} sesi
-            </p>
+          {/* Multi-Session Daily Pips */}
+          {isMultiDaily && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-950">
+                Hari ini: {todayCount}/{dailyTarget}
+              </span>
+              <div className="flex items-center gap-1">
+                {Array.from({ length: dailyTarget }, (_, i) => (
+                  <span
+                    key={i}
+                    className={`h-2.5 w-2.5 rounded-sm border ${
+                      i < todayCount
+                        ? 'border-emerald-700 bg-emerald-500'
+                        : 'border-[#cfb695] bg-[#f7efe0]'
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
           )}
-          {campaign.frequency_type === 'every_n_days' &&
+
+          {/* Non-daily Cycle Pill */}
+          {isWeekly && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <p className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-teal-50 px-2 py-0.5 text-[10px] font-bold text-teal-900">
+                Minggu ini: {cycleDoneCount}/{weeklyTarget} sesi
+              </p>
+              {todayCount > 0 && (
+                <p className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
+                  Hari ini: {todayCount}x
+                </p>
+              )}
+            </div>
+          )}
+          {frequencyType === 'every_n_days' &&
             campaign.cycle_start_date &&
             campaign.cycle_end_date && (
               <p className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-900">
@@ -182,13 +245,6 @@ export default function HabitCard({
                 {formatShortIndonesianDate(campaign.cycle_end_date)}
               </p>
             )}
-
-          {campaign.counter_bad_habit && (
-            <p className="mt-1.5 ml-1 inline-flex items-center gap-1 rounded-md bg-[#f5eada] px-2 py-0.5 text-[10px] font-semibold text-[#6b4d32]">
-              Melawan:{' '}
-              <span className="font-bold">{campaign.counter_bad_habit}</span>
-            </p>
-          )}
 
           {stageDesc && (
             <p className="mt-1.5 rounded-lg border border-[#e6d7bf] bg-[#faf4e8] px-2.5 py-1.5 text-[10px] leading-snug text-[#5a3e28]">
@@ -200,16 +256,29 @@ export default function HabitCard({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => onArchive(campaign)}
-          disabled={busy}
-          title="Arsipkan kampanye"
-          aria-label={`Arsipkan ${campaign.habit_text}`}
-          className="rounded-lg p-1.5 text-[#a08568] transition hover:bg-[#f2e7d5] hover:text-rose-700 disabled:opacity-50"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
+        <div className="flex flex-col gap-1">
+          <button
+            type="button"
+            id={`inspect-habit-${campaign.id}`}
+            onClick={() => onInspect(campaign)}
+            title="Inspeksi bangunan & evolusi 10 stage"
+            aria-label={`Inspeksi ${campaign.lore_name}`}
+            className="rounded-lg p-1.5 text-[#7c5f43] transition hover:bg-amber-100 hover:text-amber-900"
+          >
+            <MapPin className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            id={`delete-habit-${campaign.id}`}
+            onClick={() => onArchive(campaign)}
+            disabled={busy}
+            title="Bulldoze & hapus habit"
+            aria-label={`Hapus ${campaign.habit_text}`}
+            className="rounded-lg p-1.5 text-[#a08568] transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
       {/* Progress Bar */}
@@ -228,7 +297,7 @@ export default function HabitCard({
             className={`h-full rounded-full transition-all duration-300 ${
               pct >= 80
                 ? 'bg-amber-500'
-                : todayStatus === 'done'
+                : todayCount > 0
                   ? 'bg-emerald-600'
                   : 'bg-[#3c7a57]'
             }`}
@@ -237,45 +306,55 @@ export default function HabitCard({
         </div>
       </div>
 
-      {/* Permanent Lock Status Banner */}
-      {isLocked && lockedBannerText && (
+      {/* Status / Lock Banner */}
+      {statusBannerText && (
         <div
-          className={`mt-2.5 flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold ${lockedBannerTone}`}
+          className={`mt-2.5 flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-bold ${statusBannerTone}`}
         >
-          <Lock className="h-3 w-3 shrink-0" />
-          <span>{lockedBannerText}</span>
+          {isDoneLocked ? (
+            <Lock className="h-3 w-3 shrink-0" />
+          ) : (
+            <Sparkles className="h-3 w-3 shrink-0" />
+          )}
+          <span>{statusBannerText}</span>
         </div>
       )}
 
-      {/* Action Buttons (STRICTLY LOCKED when today_status !== null || cycle_completed) */}
+      {/* Action Buttons */}
       <div className="mt-2.5 grid grid-cols-2 gap-2">
         <button
           type="button"
           id={`checkin-done-${campaign.id}`}
-          disabled={busy || isLocked}
+          disabled={busy || isDoneLocked}
           onClick={() => onCheckIn(campaign, 'done')}
           className={`wood-button flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-55 ${
-            todayStatus === 'done'
+            isDoneLocked && todayStatus === 'done'
               ? 'border border-emerald-700 bg-emerald-700 text-white'
               : 'border border-emerald-700/80 bg-[#2d6a4f] text-white hover:bg-[#245740]'
           }`}
         >
-          {isLocked ? (
+          {isDoneLocked ? (
             <Lock className="h-3.5 w-3.5" />
           ) : (
             <Check className="h-3.5 w-3.5" />
           )}
-          {todayStatus === 'done'
-            ? 'Sudah Selesai'
-            : campaign.cycle_completed
-              ? 'Siklus Aman'
-              : 'Selesai (+1)'}
+          {isDoneLocked
+            ? isMultiDaily
+              ? `Penuh (${todayCount}/${dailyTarget})`
+              : isWeekly
+                ? `Kuota Penuh`
+                : 'Sudah Selesai'
+            : isMultiDaily
+              ? `+1 Sesi (${todayCount}/${dailyTarget})`
+              : isWeekly
+                ? `+1 Sesi (${cycleDoneCount}/${weeklyTarget})`
+                : 'Selesai (+1)'}
         </button>
 
         <button
           type="button"
           id={`checkin-miss-${campaign.id}`}
-          disabled={busy || isLocked}
+          disabled={busy || isMissLocked}
           onClick={() => onCheckIn(campaign, 'miss')}
           className={`wood-button flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-55 ${
             isTruceActive
@@ -293,7 +372,11 @@ export default function HabitCard({
           ) : (
             <>
               <X className="h-3.5 w-3.5" />
-              {todayStatus === 'miss' ? 'Tercatat (-1)' : 'Terlewat (-1)'}
+              {todayStatus === 'miss'
+                ? 'Tercatat (-1)'
+                : todayCount > 0
+                  ? 'Aman (+Poin)'
+                  : 'Terlewat (-1)'}
             </>
           )}
         </button>

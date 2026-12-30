@@ -28,6 +28,9 @@ export interface StarterCampaignTemplate {
   frequency_type: FrequencyType;
   interval_days: number;
   weekly_target: number;
+  daily_target: number;
+  grid_x: number;
+  grid_y: number;
   days_ago_started: number;
   evolution_stages: string[];
   dialogue_pool: DialoguePool;
@@ -51,6 +54,9 @@ export const STARTER_CAMPAIGNS: StarterCampaignTemplate[] = [
     frequency_type: 'daily',
     interval_days: 1,
     weekly_target: 1,
+    daily_target: 1,
+    grid_x: 11,
+    grid_y: 10,
     days_ago_started: 18,
     evolution_stages: buildDefaultEvolutionStages(
       'threat',
@@ -124,6 +130,9 @@ export const STARTER_CAMPAIGNS: StarterCampaignTemplate[] = [
     frequency_type: 'daily',
     interval_days: 1,
     weekly_target: 1,
+    daily_target: 1,
+    grid_x: 10,
+    grid_y: 5,
     days_ago_started: 14,
     evolution_stages: buildDefaultEvolutionStages(
       'tower',
@@ -181,23 +190,26 @@ export const STARTER_CAMPAIGNS: StarterCampaignTemplate[] = [
     },
   },
   {
-    habit_text: 'Dzikir & refleksi tenang 10 menit',
-    counter_bad_habit: 'Tergesa-gesa di pagi hari',
+    habit_text: 'Sholat 5 waktu tepat waktu',
+    counter_bad_habit: 'Menunda waktu ibadah',
     archetype: 'garden',
     lead_advisor: 'ustad',
     lore_name: 'Taman Surau Embun Pagi',
     lore_desc:
-      'Sepuluh menit hening sebelum memulai kesibukan membuat bunga melati dan pepohonan di sekitar surau barat tumbuh makin rimbun.',
+      'Lima waktu yang dijaga setiap hari meneduhkan hati dan membuat Surau Agung di sisi barat kerajaan makin bercahaya.',
     visual_change_done:
-      'Bunga baru bermekaran di Taman Surau dan cahaya pagi menyinari atap joglo dengan lembut.',
+      'Lentera surau menyala makin hangat dan bunga melati bermekaran di pelataran barat.',
     visual_change_miss:
-      'Taman Surau tetap teduh, hanya embun pagi sempat berlalu sebelum disapa.',
-    target_days: 60,
-    progress_days: 18,
+      'Taman Surau tetap teduh, hanya menunggu Baginda kembali menjaga irama ibadah.',
+    target_days: 150,
+    progress_days: 24,
     frequency_type: 'daily',
     interval_days: 1,
     weekly_target: 1,
-    days_ago_started: 22,
+    daily_target: 5,
+    grid_x: 5,
+    grid_y: 5,
+    days_ago_started: 5,
     evolution_stages: buildDefaultEvolutionStages(
       'garden',
       'Taman Surau Embun Pagi'
@@ -273,6 +285,9 @@ export const DEMO_EXTRA_CAMPAIGNS: StarterCampaignTemplate[] = [
     frequency_type: 'weekly',
     interval_days: 1,
     weekly_target: 3,
+    daily_target: 1,
+    grid_x: 5,
+    grid_y: 9,
     days_ago_started: 12,
     evolution_stages: buildDefaultEvolutionStages(
       'guild',
@@ -359,6 +374,9 @@ export function createDemoState(timezone = 'Asia/Jakarta'): KingdomStateResponse
     frequency_type: tpl.frequency_type,
     interval_days: tpl.interval_days,
     weekly_target: tpl.weekly_target,
+    daily_target: tpl.daily_target,
+    grid_x: tpl.grid_x,
+    grid_y: tpl.grid_y,
     evolution_stages: tpl.evolution_stages,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -370,13 +388,20 @@ export function createDemoState(timezone = 'Asia/Jakarta'): KingdomStateResponse
       user_id: userId,
       kingdom_id: kingdomId,
       campaign_id: 'demo-completed-1',
-      lore_name: 'Tugu Air Pagi Nusantara',
-      habit_text: 'Minum 2 gelas air putih setelah bangun',
+      lore_name: 'Gudang Emas Kemakmuran',
+      habit_text: 'Nabung rutin setiap hari selama 30 hari',
       target_days: 30,
       started_date: addDays(today, -45),
       completed_date: addDays(today, -15),
       slot_id: 'd1_monument_1',
       is_visible_on_map: true,
+      grid_x: 9,
+      grid_y: 10,
+      archetype: 'garden',
+      evolution_stages: buildDefaultEvolutionStages(
+        'garden',
+        'Gudang Emas Kemakmuran'
+      ),
       created_at: new Date().toISOString(),
     },
     {
@@ -384,13 +409,20 @@ export function createDemoState(timezone = 'Asia/Jakarta'): KingdomStateResponse
       user_id: userId,
       kingdom_id: kingdomId,
       campaign_id: 'demo-completed-2',
-      lore_name: 'Prasasti Langkah Senja',
+      lore_name: 'Menara Langkah Senja',
       habit_text: 'Jalan santai sore 15 menit',
       target_days: 12,
       started_date: addDays(today, -32),
       completed_date: addDays(today, -4),
       slot_id: 'd1_monument_2',
       is_visible_on_map: true,
+      grid_x: 10,
+      grid_y: 3,
+      archetype: 'tower',
+      evolution_stages: buildDefaultEvolutionStages(
+        'tower',
+        'Menara Langkah Senja'
+      ),
       created_at: new Date().toISOString(),
     },
   ];

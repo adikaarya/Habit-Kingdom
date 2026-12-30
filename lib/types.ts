@@ -199,13 +199,18 @@ export interface Campaign {
   frequency_type: FrequencyType;
   interval_days: number;
   weekly_target: number;
+  daily_target: number;
+  grid_x: number | null;
+  grid_y: number | null;
   evolution_stages: string[];
   created_at?: string;
   updated_at?: string;
   // Hydrated runtime fields from API / demo hydrator
   today_status?: LogStatus | null;
+  today_count?: number;
   cycle_completed?: boolean;
   cycle_done_count?: number;
+  cycle_target?: number;
   cycle_start_date?: string;
   cycle_end_date?: string;
   next_due_date?: string;
@@ -219,7 +224,8 @@ export interface DailyLog {
   campaign_id: string;
   log_date: string;
   status: LogStatus;
-  delta_days: -1 | 0 | 1;
+  delta_days: number;
+  completed_count?: number;
   created_at?: string;
 }
 
@@ -235,6 +241,10 @@ export interface Monument {
   started_date: string | null;
   slot_id: string | null;
   is_visible_on_map: boolean;
+  grid_x: number | null;
+  grid_y: number | null;
+  archetype?: Archetype;
+  evolution_stages?: string[];
   created_at?: string;
 }
 
@@ -299,7 +309,7 @@ export interface StageUpInfo {
 
 export interface VisualFeedbackEvent {
   id: string;
-  kind: 'done' | 'miss' | 'truce' | 'monument' | 'create';
+  kind: 'done' | 'miss' | 'truce' | 'monument' | 'create' | 'bulldoze';
   archetype: Archetype | 'castle';
   leadAdvisor: AdvisorId;
   campaignTitle: string;
@@ -309,5 +319,6 @@ export interface VisualFeedbackEvent {
   variantIndex: 0 | 1;
   dialoguePool: DialoguePool;
   stageUp?: StageUpInfo | null;
+  gridCoords?: { gx: number; gy: number } | null;
   timestamp: number;
 }

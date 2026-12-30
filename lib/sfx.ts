@@ -109,3 +109,18 @@ export function playStageUpSfx() {
   playTone(ctx, 1046.5, 0.27, 0.24, 'triangle', 0.06); // C6
 }
 
+export function playPlaceSfx() {
+  const ctx = getContext();
+  if (!ctx) return;
+  playTone(ctx, 220, 0, 0.06, 'triangle', 0.06); // crisp thud
+  playTone(ctx, 440, 0.04, 0.09, 'square', 0.032); // A4 chime
+  playTone(ctx, 659.25, 0.09, 0.14, 'triangle', 0.045); // E5
+}
+
+export function playBulldozeSfx() {
+  const ctx = getContext();
+  if (!ctx) return;
+  playTone(ctx, 155, 0, 0.14, 'sawtooth', 0.04); // low rumble
+  playTone(ctx, 120, 0.08, 0.18, 'triangle', 0.055);
+  playTone(ctx, 92, 0.16, 0.24, 'triangle', 0.045);
+}

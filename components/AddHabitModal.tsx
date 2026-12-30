@@ -3,10 +3,10 @@
 import { useState } from 'react';
 import {
   ArrowLeft,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Loader2,
+  MapPin,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -20,6 +20,7 @@ export interface CreateHabitConfirmPayload {
   frequencyType: FrequencyType;
   intervalDays: number;
   weeklyTarget: number;
+  dailyTarget: number;
   interpretation: HabitInterpretation;
 }
 
@@ -27,17 +28,18 @@ interface AddHabitModalProps {
   open: boolean;
   mode?: 'live' | 'demo';
   onClose: () => void;
-  onConfirm: (payload: CreateHabitConfirmPayload) => Promise<void>;
+  onConfirm: (payload: CreateHabitConfirmPayload) => void | Promise<void>;
 }
 
 const EXAMPLES = [
+  'Sholat 5 waktu tepat waktu',
   'Tidur sebelum jam 21.00',
-  'Olahraga ringan 20 menit pagi',
-  'Belajar hal baru 30 menit',
-  'Nabung rutin tiap 3 hari',
+  'Nabung harian untuk masa depan',
+  'Olahraga 3x seminggu',
 ];
 
-const DAILY_PRESETS = [30, 60, 90];
+const DAILY_DURATION_PRESETS = [30, 60, 90];
+const DAILY_TARGET_PRESETS = [1, 2, 3, 5];
 const INTERVAL_PRESETS = [10, 20, 30];
 const WEEKLY_PRESETS = [12, 24, 36];
 
@@ -49,9 +51,11 @@ export default function AddHabitModal({
 }: AddHabitModalProps) {
   const [habitText, setHabitText] = useState('');
   const [frequencyType, setFrequencyType] = useState<FrequencyType>('daily');
+  const [dailyTarget, setDailyTarget] = useState(1);
+  const [durationDays, setDurationDays] = useState(30);
   const [intervalDays, setIntervalDays] = useState(3);
   const [weeklyTarget, setWeeklyTarget] = useState(3);
-  const [targetDays, setTargetDays] = useState(30);
+  const [targetSessions, setTargetSessions] = useState(12);
   const [showAllStages, setShowAllStages] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -60,22 +64,25 @@ export default function AddHabitModal({
 
   if (!open) return null;
 
-  const unitLabel = frequencyType === 'daily' ? 'hari' : 'sesi';
-  const targetPresets =
+  const clampedDaily = Math.min(10, Math.max(1, Math.round(dailyTarget || 1)));
+  const clampedDuration = Math.min(365, Math.max(4, Math.round(durationDays || 30)));
+  const clampedWeekly = Math.min(14, Math.max(1, Math.round(weeklyTarget || 1)));
+  const computedTargetPoints =
     frequencyType === 'daily'
-      ? DAILY_PRESETS
-      : frequencyType === 'every_n_days'
-        ? INTERVAL_PRESETS
-        : WEEKLY_PRESETS;
+      ? Math.min(3650, clampedDaily * clampedDuration)
+      : Math.min(3650, Math.max(4, Math.round(targetSessions || 12)));
+
+  const unitLabel =
+    frequencyType === 'daily' ? (clampedDaily > 1 ? 'poin' : 'hari') : 'sesi';
+  const targetPresets =
+    frequencyType === 'every_n_days' ? INTERVAL_PRESETS : WEEKLY_PRESETS;
 
   const handleSelectFrequency = (next: FrequencyType) => {
     setFrequencyType(next);
-    if (next === 'daily' && ![30, 60, 90].includes(targetDays)) {
-      setTargetDays(30);
-    } else if (next === 'every_n_days' && ![10, 20, 30].includes(targetDays)) {
-      setTargetDays(10);
-    } else if (next === 'weekly' && ![12, 24, 36].includes(targetDays)) {
-      setTargetDays(12);
+    if (next === 'every_n_days' && ![10, 20, 30].includes(targetSessions)) {
+      setTargetSessions(10);
+    } else if (next === 'weekly' && ![12, 24, 36].includes(targetSessions)) {
+      setTargetSessions(12);
     }
   };
 
@@ -85,9 +92,11 @@ export default function AddHabitModal({
     setShowAllStages(false);
     setHabitText('');
     setFrequencyType('daily');
+    setDailyTarget(1);
+    setDurationDays(30);
     setIntervalDays(3);
     setWeeklyTarget(3);
-    setTargetDays(30);
+    setTargetSessions(12);
     onClose();
   };
 
@@ -99,76 +108,65 @@ export default function AddHabitModal({
       return;
     }
 
-    const clampedTarget = Math.min(365, Math.max(4, Math.round(targetDays || 30)));
     setError(null);
     setLoading(true);
     try {
+      if (mode === 'demo') {
+        setPreview(
+          buildFallbackInterpretation(
+            trimmed,
+            computedTargetPoints,
+            frequencyType,
+            intervalDays,
+            clampedWeekly
+          )
+        );
+        return;
+      }
       const res = await fetch('/api/habits/interpret', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           habitText: trimmed,
-          targetPoints: clampedTarget,
-          targetDays: clampedTarget,
+          targetPoints: computedTargetPoints,
+          targetDays: computedTargetPoints,
           frequencyType,
           intervalDays,
-          weeklyTarget,
+          weeklyTarget: clampedWeekly,
+          dailyTarget: clampedDaily,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        if (mode === 'demo') {
-          setPreview(
-            buildFallbackInterpretation(
-              trimmed,
-              clampedTarget,
-              frequencyType,
-              intervalDays,
-              weeklyTarget
-            )
-          );
-          return;
-        }
         setError(data?.error || 'Gagal menafsirkan kebiasaan.');
         return;
       }
       setPreview(data as HabitInterpretation);
     } catch {
-      if (mode === 'demo') {
-        setPreview(
-          buildFallbackInterpretation(
-            trimmed,
-            clampedTarget,
-            frequencyType,
-            intervalDays,
-            weeklyTarget
-          )
-        );
-        return;
-      }
       setError('Koneksi gagal. Silakan coba lagi.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleSave = async () => {
+  const handleChooseLocation = async () => {
     if (!preview) return;
     setSaving(true);
     setError(null);
     try {
       await onConfirm({
         habitText: habitText.trim(),
-        targetDays: Math.min(365, Math.max(4, Math.round(targetDays || 30))),
+        targetDays: computedTargetPoints,
         frequencyType,
         intervalDays: frequencyType === 'every_n_days' ? intervalDays : 1,
-        weeklyTarget: frequencyType === 'weekly' ? weeklyTarget : 1,
+        weeklyTarget: frequencyType === 'weekly' ? clampedWeekly : 1,
+        dailyTarget: frequencyType === 'daily' ? clampedDaily : 1,
         interpretation: preview,
       });
       resetAndClose();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Gagal menyimpan kampanye baru.'
+        err instanceof Error ? err.message : 'Gagal melanjutkan penempatan bangunan.'
       );
     } finally {
       setSaving(false);
@@ -179,8 +177,10 @@ export default function AddHabitModal({
     frequencyType === 'every_n_days'
       ? `Tiap ${intervalDays} Hari`
       : frequencyType === 'weekly'
-        ? `${weeklyTarget}x / Minggu`
-        : 'Harian';
+        ? `${clampedWeekly}x / Minggu`
+        : clampedDaily > 1
+          ? `Harian ${clampedDaily}x/hari`
+          : 'Harian';
 
   const stages = preview?.evolution_stages ?? [];
   const stageIndicesToShow = showAllStages
@@ -234,7 +234,7 @@ export default function AddHabitModal({
                 type="text"
                 value={habitText}
                 onChange={(e) => setHabitText(e.target.value)}
-                placeholder="Contoh: tidur sebelum jam 21.00"
+                placeholder="Contoh: Sholat 5 waktu tepat waktu"
                 maxLength={140}
                 className="w-full rounded-xl border-2 border-[#d4bc98] bg-[#fffdf8] px-3.5 py-2.5 text-sm text-[#332318] outline-none placeholder:text-[#a28a6c] focus:border-amber-600"
               />
@@ -243,7 +243,14 @@ export default function AddHabitModal({
                   <button
                     key={ex}
                     type="button"
-                    onClick={() => setHabitText(ex)}
+                    onClick={() => {
+                      setHabitText(ex);
+                      if (ex.includes('5 waktu')) {
+                        setFrequencyType('daily');
+                        setDailyTarget(5);
+                        setDurationDays(30);
+                      }
+                    }}
                     className="rounded-full border border-[#dcc8aa] bg-[#f7efe0] px-2.5 py-1 text-[11px] font-medium text-[#5e422a] hover:bg-[#ede0c9]"
                   >
                     {ex}
@@ -260,13 +267,13 @@ export default function AddHabitModal({
               <div className="grid grid-cols-3 gap-2">
                 {(
                   [
-                    { id: 'daily', label: 'Harian', desc: 'Tiap hari' },
+                    { id: 'daily', label: 'Harian', desc: '1x-10x/hari' },
                     {
                       id: 'every_n_days',
                       label: 'Tiap N Hari',
                       desc: 'Jendela aman',
                     },
-                    { id: 'weekly', label: 'Mingguan', desc: 'Kuota Sen-Min' },
+                    { id: 'weekly', label: 'Mingguan', desc: 'Bebas >1x/hari' },
                   ] as const
                 ).map((opt) => {
                   const active = frequencyType === opt.id;
@@ -293,6 +300,100 @@ export default function AddHabitModal({
                 })}
               </div>
             </div>
+
+            {frequencyType === 'daily' && (
+              <>
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="text-xs font-bold text-[#4e3522]">
+                      Target Sesi per Hari
+                    </span>
+                    <span className="text-[10px] font-semibold text-[#7c5f43]">
+                      1x - 10x / hari
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {DAILY_TARGET_PRESETS.map((n) => {
+                      const active = clampedDaily === n;
+                      return (
+                        <button
+                          key={n}
+                          type="button"
+                          id={`daily-target-${n}`}
+                          onClick={() => setDailyTarget(n)}
+                          className={`rounded-xl border-2 py-1.5 text-xs font-bold transition ${
+                            active
+                              ? 'border-emerald-700 bg-emerald-100 text-emerald-950'
+                              : 'border-[#dcc8aa] bg-[#faf4e8] text-[#5c402a] hover:bg-[#f2e6cf]'
+                          }`}
+                        >
+                          {n}x
+                        </button>
+                      );
+                    })}
+                    <input
+                      type="number"
+                      min={1}
+                      max={10}
+                      value={dailyTarget}
+                      onChange={(e) =>
+                        setDailyTarget(Math.min(10, Math.max(1, Number(e.target.value) || 1)))
+                      }
+                      aria-label="Target harian custom"
+                      className="w-full rounded-xl border-2 border-[#dcc8aa] bg-[#fffdf8] px-1 text-center text-xs font-bold text-[#332318] outline-none focus:border-emerald-600"
+                    />
+                  </div>
+                  {clampedDaily > 1 && (
+                    <p className="mt-1 text-[10px] text-[#5c402a]">
+                      Jika hari berganti di <strong>{clampedDaily - 1}/{clampedDaily}</strong>,
+                      poin parsial +{clampedDaily - 1} tetap tersimpan tanpa penalti!
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="text-xs font-bold text-[#4e3522]">
+                      Durasi Kampanye (Hari)
+                    </span>
+                    <span className="text-[10px] font-bold text-amber-900">
+                      Total: {clampedDaily}x × {clampedDuration}h = {computedTargetPoints} {unitLabel}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2">
+                    {DAILY_DURATION_PRESETS.map((val) => {
+                      const active = clampedDuration === val;
+                      return (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => setDurationDays(val)}
+                          className={`rounded-xl border-2 px-2 py-2 text-center transition ${
+                            active
+                              ? 'border-amber-700 bg-amber-100 text-amber-950'
+                              : 'border-[#dcc8aa] bg-[#faf4e8] text-[#5c402a] hover:bg-[#f2e6cf]'
+                          }`}
+                        >
+                          <span className="font-pixel block text-xs font-bold">
+                            {val}
+                          </span>
+                          <span className="text-[10px] font-semibold">hari</span>
+                        </button>
+                      );
+                    })}
+                    <input
+                      type="number"
+                      min={4}
+                      max={365}
+                      value={durationDays}
+                      onChange={(e) => setDurationDays(Number(e.target.value) || 4)}
+                      aria-label="Durasi hari custom"
+                      className="w-full rounded-xl border-2 border-[#dcc8aa] bg-[#fffdf8] px-2 text-center text-xs font-bold text-[#332318] outline-none focus:border-amber-600"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
 
             {frequencyType === 'every_n_days' && (
               <div>
@@ -327,12 +428,17 @@ export default function AddHabitModal({
 
             {frequencyType === 'weekly' && (
               <div>
-                <span className="mb-1.5 block text-xs font-bold text-[#4e3522]">
-                  Target Mingguan (Senin sampai Minggu)
-                </span>
-                <div className="grid grid-cols-5 gap-1.5">
-                  {[1, 2, 3, 4, 5].map((n) => {
-                    const active = weeklyTarget === n;
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-xs font-bold text-[#4e3522]">
+                    Target Mingguan (Senin - Minggu)
+                  </span>
+                  <span className="text-[10px] font-semibold text-[#7c5f43]">
+                    1x - 14x / minggu
+                  </span>
+                </div>
+                <div className="grid grid-cols-6 gap-1.5">
+                  {[1, 2, 3, 5, 7].map((n) => {
+                    const active = clampedWeekly === n;
                     return (
                       <button
                         key={n}
@@ -348,57 +454,68 @@ export default function AddHabitModal({
                       </button>
                     );
                   })}
+                  <input
+                    type="number"
+                    min={1}
+                    max={14}
+                    value={weeklyTarget}
+                    onChange={(e) =>
+                      setWeeklyTarget(Math.min(14, Math.max(1, Number(e.target.value) || 1)))
+                    }
+                    aria-label="Target mingguan custom"
+                    className="w-full rounded-xl border-2 border-[#dcc8aa] bg-[#fffdf8] px-1 text-center text-xs font-bold text-[#332318] outline-none focus:border-teal-600"
+                  />
                 </div>
                 <p className="mt-1 text-[10px] text-[#70553c]">
-                  Bebas pilih hari dalam minggu tersebut. Evaluasi hanya tiap
-                  rollover hari Senin.
+                  Boleh check-in lebih dari 1x dalam sehari selama kuota minggu
+                  belum penuh!
                 </p>
               </div>
             )}
 
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-xs font-bold text-[#4e3522]">
-                  Target {frequencyType === 'daily' ? 'Durasi' : 'Sesi'} Kampanye
-                </span>
-                <span className="text-[10px] font-semibold text-[#7c5f43]">
-                  (4 - 365 {unitLabel})
-                </span>
+            {frequencyType !== 'daily' && (
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-xs font-bold text-[#4e3522]">
+                    Total Target Sesi Kampanye
+                  </span>
+                  <span className="text-[10px] font-semibold text-[#7c5f43]">
+                    (4 - 3650 sesi)
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                  {targetPresets.map((val) => {
+                    const active = targetSessions === val;
+                    return (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => setTargetSessions(val)}
+                        className={`rounded-xl border-2 px-2 py-2 text-center transition ${
+                          active
+                            ? 'border-amber-700 bg-amber-100 text-amber-950'
+                            : 'border-[#dcc8aa] bg-[#faf4e8] text-[#5c402a] hover:bg-[#f2e6cf]'
+                        }`}
+                      >
+                        <span className="font-pixel block text-xs font-bold">
+                          {val}
+                        </span>
+                        <span className="text-[10px] font-semibold">sesi</span>
+                      </button>
+                    );
+                  })}
+                  <input
+                    type="number"
+                    min={4}
+                    max={3650}
+                    value={targetSessions}
+                    onChange={(e) => setTargetSessions(Number(e.target.value) || 4)}
+                    aria-label="Target custom"
+                    className="w-full rounded-xl border-2 border-[#dcc8aa] bg-[#fffdf8] px-2 text-center text-xs font-bold text-[#332318] outline-none focus:border-amber-600"
+                  />
+                </div>
               </div>
-              <div className="grid grid-cols-4 gap-2">
-                {targetPresets.map((val) => {
-                  const active = targetDays === val;
-                  return (
-                    <button
-                      key={val}
-                      type="button"
-                      onClick={() => setTargetDays(val)}
-                      className={`rounded-xl border-2 px-2 py-2 text-center transition ${
-                        active
-                          ? 'border-amber-700 bg-amber-100 text-amber-950'
-                          : 'border-[#dcc8aa] bg-[#faf4e8] text-[#5c402a] hover:bg-[#f2e6cf]'
-                      }`}
-                    >
-                      <span className="font-pixel block text-xs font-bold">
-                        {val}
-                      </span>
-                      <span className="text-[10px] font-semibold">
-                        {unitLabel}
-                      </span>
-                    </button>
-                  );
-                })}
-                <input
-                  type="number"
-                  min={4}
-                  max={365}
-                  value={targetDays}
-                  onChange={(e) => setTargetDays(Number(e.target.value) || 4)}
-                  aria-label="Target custom"
-                  className="w-full rounded-xl border-2 border-[#dcc8aa] bg-[#fffdf8] px-2 text-center text-xs font-bold text-[#332318] outline-none focus:border-amber-600"
-                />
-              </div>
-            </div>
+            )}
 
             <button
               type="submit"
@@ -437,35 +554,13 @@ export default function AddHabitModal({
                 Dipimpin {ADVISORS[preview.lead_advisor].name}
               </span>
               <span className="rounded-full bg-[#f5eada] px-2.5 py-0.5 text-[11px] font-bold text-[#5a3d24]">
-                {freqBadge} · {targetDays} {unitLabel}
+                {freqBadge} · {computedTargetPoints} {unitLabel}
               </span>
-              {preview.source === 'gemini' && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-800">
-                  <Sparkles className="h-3 w-3" />
-                  Gemini AI
-                </span>
-              )}
-              {preview.source === 'fallback' && (
-                <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                  Mode Lokal
-                </span>
-              )}
             </div>
 
             <p className="text-xs leading-relaxed text-[#463122]">
               {preview.lore_desc}
             </p>
-
-            {preview.counter_bad_habit && (
-              <div className="rounded-xl border border-[#dfd0b8] bg-[#faf3e6] px-3 py-2 text-xs">
-                <span className="font-bold text-[#5c3e26]">
-                  Kebiasaan buruk yang terlawan:{' '}
-                </span>
-                <span className="text-[#332318]">
-                  {preview.counter_bad_habit}
-                </span>
-              </div>
-            )}
 
             {/* 10-Stage Evolution Preview */}
             {stages.length > 0 && (
@@ -485,8 +580,7 @@ export default function AddHabitModal({
                       </>
                     ) : (
                       <>
-                        Lihat semua 10 tahap{' '}
-                        <ChevronDown className="h-3 w-3" />
+                        Lihat semua 10 tahap <ChevronDown className="h-3 w-3" />
                       </>
                     )}
                   </button>
@@ -513,17 +607,6 @@ export default function AddHabitModal({
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5 text-[11px] text-emerald-950">
-                <p className="font-bold">Saat Selesai (+1):</p>
-                <p className="mt-0.5">{preview.visual_change_done}</p>
-              </div>
-              <div className="rounded-xl border border-violet-200 bg-violet-50/70 p-2.5 text-[11px] text-violet-950">
-                <p className="font-bold">Saat Terlewat (-1):</p>
-                <p className="mt-0.5">{preview.visual_change_miss}</p>
-              </div>
-            </div>
-
             <div className="rounded-xl border border-[#e3d2b8] bg-[#fffaf0] p-3">
               <p className="text-[10px] font-bold uppercase tracking-wide text-[#7c5f43]">
                 Sambutan {ADVISORS[preview.lead_advisor].name}
@@ -546,19 +629,19 @@ export default function AddHabitModal({
               <button
                 type="button"
                 id="confirm-create-habit-btn"
-                onClick={handleSave}
+                onClick={handleChooseLocation}
                 disabled={saving}
                 className="wood-button flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-800 bg-[#2d6a4f] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#23543e] disabled:opacity-70"
               >
                 {saving ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    Menyimpan...
+                    Membuka peta...
                   </>
                 ) : (
                   <>
-                    <CheckCircle2 className="h-4 w-4" />
-                    Mulai Kampanye
+                    <MapPin className="h-4 w-4" />
+                    Pilih Lokasi di Peta
                   </>
                 )}
               </button>

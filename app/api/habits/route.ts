@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
 import { getLocalDateString, hydrateCampaignState } from '@/lib/dates';
 import { normalizeEvolutionStages } from '@/lib/gemini';
+import { findNextAvailableTile, isTileAvailable } from '@/lib/iso-map';
 import { createClient } from '@/lib/supabase/server';
 import type {
   AdvisorId,
   Archetype,
   Campaign,
   FrequencyType,
+  Monument,
 } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -91,9 +93,16 @@ export async function POST(request: Request) {
     const habitText =
       typeof body?.habitText === 'string' ? body.habitText.trim() : '';
 
+    if (!habitText) {
+      return NextResponse.json(
+        { error: 'Teks kebiasaan wajib diisi.' },
+        { status: 400 }
+      );
+    }
+
     const rawTarget = Number(body?.targetPoints ?? body?.targetDays);
     const targetDays = Number.isFinite(rawTarget)
-      ? Math.min(365, Math.max(4, Math.round(rawTarget)))
+      ? Math.min(3650, Math.max(4, Math.round(rawTarget)))
       : 30;
 
     const rawFreq = body?.frequencyType ?? body?.frequency_type;
@@ -110,7 +119,13 @@ export async function POST(request: Request) {
     const rawWeekly = Number(body?.weeklyTarget ?? body?.weekly_target);
     const weeklyTarget =
       frequencyType === 'weekly' && Number.isFinite(rawWeekly)
-        ? Math.min(7, Math.max(1, Math.round(rawWeekly)))
+        ? Math.min(14, Math.max(1, Math.round(rawWeekly)))
+        : 1;
+
+    const rawDaily = Number(body?.dailyTarget ?? body?.daily_target);
+    const dailyTarget =
+      frequencyType === 'daily' && Number.isFinite(rawDaily)
+        ? Math.min(10, Math.max(1, Math.round(rawDaily)))
         : 1;
 
     const archetype: Archetype = VALID_ARCHETYPES.includes(body?.archetype)
@@ -124,11 +139,57 @@ export async function POST(request: Request) {
         ? body.lore_name.trim()
         : 'Kampanye Nusantara';
 
-    if (!habitText) {
-      return NextResponse.json(
-        { error: 'Teks kebiasaan wajib diisi.' },
-        { status: 400 }
-      );
+    // Validate isometric grid coordinates against active campaigns & visible monuments
+    const [activeCampsRes, visibleMonsRes] = await Promise.all([
+      supabase
+        .from('campaigns')
+        .select('id, status, grid_x, grid_y')
+        .eq('kingdom_id', kingdom.id)
+        .eq('status', 'active'),
+      supabase
+        .from('monuments')
+        .select('id, is_visible_on_map, grid_x, grid_y')
+        .eq('kingdom_id', kingdom.id)
+        .eq('is_visible_on_map', true),
+    ]);
+
+    const existingCamps = (activeCampsRes.data ?? []) as Pick<
+      Campaign,
+      'id' | 'status' | 'grid_x' | 'grid_y'
+    >[];
+    const existingMons = (visibleMonsRes.data ?? []) as Pick<
+      Monument,
+      'id' | 'is_visible_on_map' | 'grid_x' | 'grid_y'
+    >[];
+
+    let gridX: number | null = null;
+    let gridY: number | null = null;
+    const hasExplicitCoords =
+      body?.grid_x !== undefined &&
+      body?.grid_x !== null &&
+      body?.grid_y !== undefined &&
+      body?.grid_y !== null;
+
+    if (hasExplicitCoords) {
+      const rx = Number(body.grid_x);
+      const ry = Number(body.grid_y);
+      if (!isTileAvailable(rx, ry, existingCamps, existingMons)) {
+        return NextResponse.json(
+          {
+            error:
+              'Petak yang dipilih sudah terisi atau tidak dapat dibangun. Pilih petak rumput kosong lain.',
+          },
+          { status: 409 }
+        );
+      }
+      gridX = rx;
+      gridY = ry;
+    } else {
+      const autoTile = findNextAvailableTile(existingCamps, existingMons);
+      if (autoTile) {
+        gridX = autoTile.gx;
+        gridY = autoTile.gy;
+      }
     }
 
     const evolutionStages = normalizeEvolutionStages(
@@ -169,6 +230,9 @@ export async function POST(request: Request) {
         frequency_type: frequencyType,
         interval_days: intervalDays,
         weekly_target: weeklyTarget,
+        daily_target: dailyTarget,
+        grid_x: gridX,
+        grid_y: gridY,
         evolution_stages: evolutionStages,
         dialogue_pool:
           body?.dialogue_pool && typeof body.dialogue_pool === 'object'
@@ -178,9 +242,22 @@ export async function POST(request: Request) {
       .select('*')
       .single();
 
-    if (insertError || !campaign) {
+    if (insertError) {
+      if (insertError.code === '23505') {
+        return NextResponse.json(
+          { error: 'Petak tersebut baru saja terisi bangunan lain.' },
+          { status: 409 }
+        );
+      }
       return NextResponse.json(
-        { error: insertError?.message ?? 'Gagal menyimpan kampanye.' },
+        { error: insertError.message ?? 'Gagal menyimpan kampanye.' },
+        { status: 500 }
+      );
+    }
+
+    if (!campaign) {
+      return NextResponse.json(
+        { error: 'Gagal menyimpan kampanye.' },
         { status: 500 }
       );
     }

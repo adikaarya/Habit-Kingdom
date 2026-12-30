@@ -120,6 +120,7 @@ export async function POST() {
           log_date: today,
           status: 'truce',
           delta_days: 0,
+          completed_count: 0,
         },
         { onConflict: 'campaign_id,log_date' }
       );

@@ -15,7 +15,7 @@ export async function POST(request: Request) {
 
     const rawPoints = Number(body?.targetPoints ?? body?.targetDays);
     const targetPoints = Number.isFinite(rawPoints)
-      ? Math.min(365, Math.max(4, Math.round(rawPoints)))
+      ? Math.min(3650, Math.max(4, Math.round(rawPoints)))
       : 30;
 
     const rawFreq = body?.frequencyType ?? body?.frequency_type;
@@ -32,7 +32,13 @@ export async function POST(request: Request) {
     const rawWeekly = Number(body?.weeklyTarget ?? body?.weekly_target);
     const weeklyTarget =
       frequencyType === 'weekly' && Number.isFinite(rawWeekly)
-        ? Math.min(7, Math.max(1, Math.round(rawWeekly)))
+        ? Math.min(14, Math.max(1, Math.round(rawWeekly)))
+        : 1;
+
+    const rawDaily = Number(body?.dailyTarget ?? body?.daily_target);
+    const dailyTarget =
+      frequencyType === 'daily' && Number.isFinite(rawDaily)
+        ? Math.min(10, Math.max(1, Math.round(rawDaily)))
         : 1;
 
     if (!habitText || habitText.length < 3) {
@@ -62,6 +68,7 @@ export async function POST(request: Request) {
       frequencyType,
       intervalDays,
       weeklyTarget,
+      dailyTarget,
     });
     return NextResponse.json(interpretation);
   } catch (err) {

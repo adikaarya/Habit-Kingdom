@@ -166,9 +166,20 @@ export function buildFallbackInterpretation(
     visual_change_miss =
       'Halaman surau tetap teduh, hanya menunggu sapaan tenang Baginda berikutnya.';
   } else if (
-    /(bersih|rapi|kamar|meja|hemat|nabung|catat|keuangan|rokok|gula|kopi|medsos)/.test(
-      lower
-    )
+    /(nabung|tabung|emas|hemat|keuangan|uang|invest)/.test(lower)
+  ) {
+    archetype = 'garden';
+    lead_advisor = 'vizier';
+    counter_bad_habit = 'Belanja impulsif';
+    lore_name = 'Gudang Emas Kerajaan';
+    lore_desc =
+      'Setiap kali Baginda menyisihkan harta dengan disiplin, Gudang Emas kerajaan makin berkilau dan makmur.';
+    visual_change_done =
+      'Koin emas baru berkilau di peti Gudang Emas dan rakyat ikut merasa sejahtera.';
+    visual_change_miss =
+      'Gudang Emas tampak tenang menunggu setoran berikutnya dari Baginda.';
+  } else if (
+    /(bersih|rapi|kamar|meja|catat|rokok|gula|kopi|medsos)/.test(lower)
   ) {
     archetype = 'fog';
     lead_advisor = 'vizier';

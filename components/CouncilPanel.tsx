@@ -35,7 +35,19 @@ function getAdvisorSpeech(
     return 'Data jangka panjang menunjukkan jeda terencana mencegah kelelahan dan menjaga konsistensi tetap tinggi.';
   }
   if (event.kind === 'create') {
-    return `Kampanye baru "${event.campaignTitle}" telah tercatat di arsip kerajaan. Mari jalani perlahan bersama.`;
+    return `Kampanye baru "${event.campaignTitle}" telah berdiri di peta kerajaan. Mari kita rawat perlahan bersama.`;
+  }
+  if (event.kind === 'bulldoze') {
+    if (advisorId === 'vizier') {
+      return `Sayang sekali "${event.campaignTitle}" harus dibongkar lebih awal. Tidak apa Baginda, menata ulang prioritas adalah bagian dari kebijaksanaan.`;
+    }
+    if (advisorId === 'commander') {
+      return `Rakyat sempat sedih melihat reruntuhannya, tapi semangat pasukan tidak padam. Kapan pun Baginda siap, kita bangun lagi lebih kuat!`;
+    }
+    if (advisorId === 'ustad') {
+      return `Jangan berlarut bersedih, Baginda. Semoga keputusan ini melapangkan langkah untuk kebaikan yang lebih utama di esok hari.`;
+    }
+    return `Membongkar kebiasaan yang kurang cocok justru membebaskan energi fokus Baginda. Kita bisa merancang ulang target yang lebih ringan.`;
   }
   if (event.kind === 'miss') {
     return entry.miss?.[event.variantIndex] || entry.miss?.[0] || ADVISORS[advisorId].greeting;

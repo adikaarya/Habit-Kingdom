@@ -7,9 +7,11 @@ import {
   getCampaignStartDate,
   getLocalDateString,
   getLocalMonthString,
+  getLogCompletedCount,
   getWeekStartDate,
   hydrateCampaignState,
 } from '@/lib/dates';
+import { findNextAvailableTile } from '@/lib/iso-map';
 import { STARTER_CAMPAIGNS } from '@/lib/starter-campaigns';
 import { createClient } from '@/lib/supabase/server';
 import type {
@@ -76,7 +78,7 @@ export async function GET() {
 
       kingdomData = created;
 
-      // Seed 3 cozy starter campaigns for brand-new users
+      // Seed 3 cozy starter campaigns with non-overlapping isometric coordinates
       const starterRows = STARTER_CAMPAIGNS.map((tpl) => ({
         user_id: user.id,
         kingdom_id: created.id,
@@ -95,6 +97,9 @@ export async function GET() {
         frequency_type: tpl.frequency_type,
         interval_days: tpl.interval_days,
         weekly_target: tpl.weekly_target,
+        daily_target: tpl.daily_target,
+        grid_x: tpl.grid_x,
+        grid_y: tpl.grid_y,
         evolution_stages: tpl.evolution_stages,
         dialogue_pool: tpl.dialogue_pool,
       }));
@@ -114,25 +119,53 @@ export async function GET() {
       kingdomUpdates.truce_reset_month = currentMonth;
     }
 
-    // 3. Fetch campaigns
-    const { data: campaignRows, error: campaignsError } = await supabase
-      .from('campaigns')
-      .select('*')
-      .eq('kingdom_id', kingdom.id)
-      .neq('status', 'archived')
-      .order('created_at', { ascending: true });
+    // 3. Fetch campaigns & monuments
+    const [campaignsRes, monumentsEarlyRes] = await Promise.all([
+      supabase
+        .from('campaigns')
+        .select('*')
+        .eq('kingdom_id', kingdom.id)
+        .neq('status', 'archived')
+        .order('created_at', { ascending: true }),
+      supabase
+        .from('monuments')
+        .select('*')
+        .eq('kingdom_id', kingdom.id)
+        .order('completed_date', { ascending: false }),
+    ]);
 
-    if (campaignsError) {
+    if (campaignsRes.error) {
       return NextResponse.json(
-        { error: campaignsError.message },
+        { error: campaignsRes.error.message },
         { status: 500 }
       );
     }
 
-    const campaigns = (campaignRows ?? []) as Campaign[];
+    const campaigns = (campaignsRes.data ?? []) as Campaign[];
+    const monuments = (monumentsEarlyRes.data ?? []) as Monument[];
+
+    // 3b. Auto-backfill missing (grid_x, grid_y) on active campaigns so legacy rows render on the isometric map
+    for (const camp of campaigns) {
+      if (
+        camp.status === 'active' &&
+        (typeof camp.grid_x !== 'number' || typeof camp.grid_y !== 'number')
+      ) {
+        const freeTile = findNextAvailableTile(campaigns, monuments, null, camp.id);
+        if (freeTile) {
+          camp.grid_x = freeTile.gx;
+          camp.grid_y = freeTile.gy;
+          await supabase
+            .from('campaigns')
+            .update({ grid_x: freeTile.gx, grid_y: freeTile.gy })
+            .eq('id', camp.id)
+            .eq('user_id', user.id);
+        }
+      }
+    }
+
     let rolloverSummary: RolloverSummary | null = null;
 
-    // 4. Frequency-aware Lazy Rollover (max -3 penalty points per absence per campaign)
+    // 4. Frequency-aware & partial-point-aware Lazy Rollover
     if (kingdom.last_rollover_date < today) {
       const yesterday = addDays(today, -1);
       const skippedDates = enumerateDatesRange(
@@ -148,17 +181,29 @@ export async function GET() {
 
         const { data: existingPastLogs } = await supabase
           .from('daily_logs')
-          .select('campaign_id, log_date, status')
+          .select('campaign_id, log_date, status, completed_count')
           .in('campaign_id', campaignIds)
           .gte('log_date', earliestQueryDate)
           .lte('log_date', yesterday);
 
         const existingKeySet = new Set<string>();
-        const logsByCampaignDate = new Map<string, string>();
+        const logsByCampaignDate = new Map<
+          string,
+          { status: string; completed_count: number }
+        >();
         for (const l of existingPastLogs ?? []) {
           const d = String(l.log_date).slice(0, 10);
           existingKeySet.add(`${l.campaign_id}:${d}`);
-          logsByCampaignDate.set(`${l.campaign_id}:${d}`, l.status);
+          logsByCampaignDate.set(`${l.campaign_id}:${d}`, {
+            status: l.status,
+            completed_count: getLogCompletedCount({
+              status: l.status as DailyLog['status'],
+              completed_count:
+                typeof l.completed_count === 'number'
+                  ? l.completed_count
+                  : undefined,
+            }),
+          });
         }
 
         const logsToInsert: Array<{
@@ -167,6 +212,7 @@ export async function GET() {
           log_date: string;
           status: 'miss' | 'truce';
           delta_days: -1 | 0;
+          completed_count: number;
         }> = [];
 
         let totalPenaltyApplied = 0;
@@ -182,7 +228,14 @@ export async function GET() {
 
             for (const d of skippedDates) {
               if (d < startedAt) continue;
-              if (existingKeySet.has(`${camp.id}:${d}`)) continue;
+              const existing = logsByCampaignDate.get(`${camp.id}:${d}`);
+              if (existing) {
+                // Keep partial progress (e.g. 4/5) with ZERO penalty!
+                if (existing.completed_count > 0 || existing.status === 'truce') {
+                  continue;
+                }
+                continue;
+              }
 
               if (kingdom.active_truce_date === d) {
                 logsToInsert.push({
@@ -191,9 +244,11 @@ export async function GET() {
                   log_date: d,
                   status: 'truce',
                   delta_days: 0,
+                  completed_count: 0,
                 });
                 truceProtectedDays += 1;
               } else {
+                // Only penalize -1 when completed_count = 0 (no log at all)
                 missedDates.push(d);
               }
             }
@@ -207,6 +262,7 @@ export async function GET() {
                   log_date: d,
                   status: 'miss',
                   delta_days: idx < cappedPenalty ? -1 : 0,
+                  completed_count: 0,
                 });
               });
 
@@ -223,7 +279,6 @@ export async function GET() {
                 .eq('user_id', user.id);
             }
           } else if (freq === 'every_n_days') {
-            // Only penalize completed N-day windows without 'done' or truce
             const interval = Math.max(1, camp.interval_days || 1);
             const firstIdx = Math.max(
               0,
@@ -234,7 +289,7 @@ export async function GET() {
             for (let idx = firstIdx; idx < firstIdx + 60; idx++) {
               const cycleStart = addDays(startedAt, idx * interval);
               const cycleEnd = addDays(cycleStart, interval - 1);
-              if (cycleEnd >= today) break; // current or future window still open
+              if (cycleEnd >= today) break;
               if (cycleEnd < kingdom.last_rollover_date) continue;
 
               const windowDates = enumerateDatesRange(
@@ -243,8 +298,13 @@ export async function GET() {
                 interval
               );
               const hasDoneOrTruce = windowDates.some((wd) => {
-                const st = logsByCampaignDate.get(`${camp.id}:${wd}`);
-                return st === 'done' || st === 'truce';
+                const entry = logsByCampaignDate.get(`${camp.id}:${wd}`);
+                return (
+                  entry &&
+                  (entry.completed_count > 0 ||
+                    entry.status === 'done' ||
+                    entry.status === 'truce')
+                );
               });
               const truceInWindow =
                 kingdom.active_truce_date !== null &&
@@ -270,6 +330,7 @@ export async function GET() {
                   log_date: d,
                   status: 'miss',
                   delta_days: idx < cappedPenalty ? -1 : 0,
+                  completed_count: 0,
                 });
               });
               const nextProgress = Math.max(0, camp.progress_days - cappedPenalty);
@@ -285,7 +346,6 @@ export async function GET() {
                 .eq('user_id', user.id);
             }
           } else if (freq === 'weekly') {
-            // Only evaluate completed Mon-Sun weeks on Monday rollover
             const weeklyTarget = Math.max(1, camp.weekly_target || 1);
             const startWeekMonday = getWeekStartDate(startedAt);
             let cursorMonday = getWeekStartDate(kingdom.last_rollover_date);
@@ -299,11 +359,16 @@ export async function GET() {
               const weekEnd = addDays(cursorMonday, 6);
               if (weekEnd >= kingdom.last_rollover_date) {
                 const weekDates = enumerateDatesRange(cursorMonday, weekEnd, 7);
-                const doneCount = weekDates.filter(
-                  (wd) => logsByCampaignDate.get(`${camp.id}:${wd}`) === 'done'
-                ).length;
+                // Sum completed_count across Mon-Sun (supports >1x/day!)
+                const doneCount = weekDates.reduce((sum, wd) => {
+                  const entry = logsByCampaignDate.get(`${camp.id}:${wd}`);
+                  return entry && entry.status === 'done'
+                    ? sum + entry.completed_count
+                    : sum;
+                }, 0);
                 const hasTruceLog = weekDates.some(
-                  (wd) => logsByCampaignDate.get(`${camp.id}:${wd}`) === 'truce'
+                  (wd) =>
+                    logsByCampaignDate.get(`${camp.id}:${wd}`)?.status === 'truce'
                 );
                 const truceInWeek =
                   kingdom.active_truce_date !== null &&
@@ -330,6 +395,7 @@ export async function GET() {
                   log_date: d,
                   status: 'miss',
                   delta_days: idx < cappedPenalty ? -1 : 0,
+                  completed_count: 0,
                 });
               });
               const nextProgress = Math.max(0, camp.progress_days - cappedPenalty);
@@ -380,11 +446,11 @@ export async function GET() {
       }
     }
 
-    // 5. Fetch cycle logs (35 days for every_n_days/weekly hydration), monuments, and latest council summary
+    // 5. Fetch cycle logs (35 days for hydration) and latest council summary
     const sevenDaysAgo = addDays(today, -6);
     const thirtyFiveDaysAgo = addDays(today, -35);
 
-    const [cycleLogsRes, monumentsRes, councilRes] = await Promise.all([
+    const [cycleLogsRes, councilRes] = await Promise.all([
       supabase
         .from('daily_logs')
         .select('*')
@@ -392,11 +458,6 @@ export async function GET() {
         .gte('log_date', thirtyFiveDaysAgo)
         .lte('log_date', today)
         .order('log_date', { ascending: false }),
-      supabase
-        .from('monuments')
-        .select('*')
-        .eq('kingdom_id', kingdom.id)
-        .order('completed_date', { ascending: false }),
       supabase
         .from('council_summaries')
         .select('*')
@@ -411,7 +472,6 @@ export async function GET() {
     const recentLogs = cycleLogs.filter(
       (l) => l.log_date.slice(0, 10) >= sevenDaysAgo
     );
-    const monuments = (monumentsRes.data ?? []) as Monument[];
     const latestCouncilSummary =
       (councilRes.data as CouncilSummaryRow | null) ?? null;
 

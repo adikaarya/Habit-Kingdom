@@ -216,10 +216,23 @@ export function computeVisualStage(
   return Math.min(10, Math.max(1, Math.ceil((progressPoints / targetPoints) * 10)));
 }
 
+export function getLogCompletedCount(log: Pick<DailyLog, 'status' | 'completed_count'>): number {
+  if (typeof log.completed_count === 'number' && Number.isFinite(log.completed_count)) {
+    return Math.max(0, Math.round(log.completed_count));
+  }
+  return log.status === 'done' ? 1 : 0;
+}
+
 export function computeEstimatedEndDate(
   campaign: Pick<
     Campaign,
-    'started_at' | 'created_at' | 'target_days' | 'frequency_type' | 'interval_days' | 'weekly_target'
+    | 'started_at'
+    | 'created_at'
+    | 'target_days'
+    | 'frequency_type'
+    | 'interval_days'
+    | 'weekly_target'
+    | 'daily_target'
   >,
   timezone = 'Asia/Jakarta'
 ): string {
@@ -236,7 +249,9 @@ export function computeEstimatedEndDate(
     const weeks = Math.ceil(target / weeklyTarget);
     return addDays(startDate, weeks * 7 - 1);
   }
-  return addDays(startDate, Math.max(0, target - 1));
+  const dailyTarget = Math.max(1, campaign.daily_target || 1);
+  const totalDays = Math.ceil(target / dailyTarget);
+  return addDays(startDate, Math.max(0, totalDays - 1));
 }
 
 export function getCampaignCycleWindow(
@@ -289,7 +304,8 @@ export function hydrateCampaignState(
       ? campaign.frequency_type
       : 'daily';
   const intervalDays = Math.max(1, Number(campaign.interval_days) || 1);
-  const weeklyTarget = Math.min(7, Math.max(1, Number(campaign.weekly_target) || 1));
+  const weeklyTarget = Math.min(14, Math.max(1, Number(campaign.weekly_target) || 1));
+  const dailyTarget = Math.min(10, Math.max(1, Number(campaign.daily_target) || 1));
 
   const normalized: Campaign = {
     ...campaign,
@@ -297,6 +313,9 @@ export function hydrateCampaignState(
     frequency_type: frequencyType,
     interval_days: intervalDays,
     weekly_target: weeklyTarget,
+    daily_target: dailyTarget,
+    grid_x: typeof campaign.grid_x === 'number' ? campaign.grid_x : null,
+    grid_y: typeof campaign.grid_y === 'number' ? campaign.grid_y : null,
     evolution_stages: Array.isArray(campaign.evolution_stages)
       ? campaign.evolution_stages
       : [],
@@ -311,20 +330,37 @@ export function hydrateCampaignState(
   const relevantLogs = campaignLogs.filter((l) => l.campaign_id === campaign.id);
   const todayLog = relevantLogs.find((l) => l.log_date.slice(0, 10) === today);
   const todayStatus: LogStatus | null = todayLog?.status ?? null;
+  const todayCount = todayLog ? getLogCompletedCount(todayLog) : 0;
 
   const cycleLogs = relevantLogs.filter((l) => {
     const d = l.log_date.slice(0, 10);
     return d >= cycleStart && d <= cycleEnd;
   });
-  const cycleDoneCount = cycleLogs.filter((l) => l.status === 'done').length;
+  const cycleDoneCount = cycleLogs
+    .filter((l) => l.status === 'done')
+    .reduce((sum, l) => sum + getLogCompletedCount(l), 0);
 
+  let cycleTarget = 1;
   let cycleCompleted = false;
   if (frequencyType === 'daily') {
-    cycleCompleted = todayStatus !== null;
+    cycleTarget = dailyTarget;
+    cycleCompleted =
+      todayStatus === 'miss' ||
+      todayStatus === 'truce' ||
+      todayCount >= dailyTarget;
   } else if (frequencyType === 'every_n_days') {
-    cycleCompleted = cycleDoneCount >= 1 || todayStatus !== null;
+    cycleTarget = 1;
+    cycleCompleted =
+      todayStatus === 'miss' ||
+      todayStatus === 'truce' ||
+      cycleDoneCount >= 1;
   } else {
-    cycleCompleted = cycleDoneCount >= weeklyTarget || todayStatus !== null;
+    cycleTarget = weeklyTarget;
+    // Allow >1x per day for weekly habits until weekly quota is reached!
+    cycleCompleted =
+      todayStatus === 'miss' ||
+      todayStatus === 'truce' ||
+      cycleDoneCount >= weeklyTarget;
   }
 
   let lastLogDate: string | null = null;
@@ -338,8 +374,10 @@ export function hydrateCampaignState(
   return {
     ...normalized,
     today_status: todayStatus,
+    today_count: todayCount,
     cycle_completed: cycleCompleted,
     cycle_done_count: cycleDoneCount,
+    cycle_target: cycleTarget,
     cycle_start_date: cycleStart,
     cycle_end_date: cycleEnd,
     next_due_date: nextDueDate,
@@ -349,7 +387,7 @@ export function hydrateCampaignState(
 }
 
 export function getFrequencyBadgeLabel(
-  campaign: Pick<Campaign, 'frequency_type' | 'interval_days' | 'weekly_target'>
+  campaign: Pick<Campaign, 'frequency_type' | 'interval_days' | 'weekly_target' | 'daily_target'>
 ): string {
   if (campaign.frequency_type === 'every_n_days') {
     return `Tiap ${Math.max(1, campaign.interval_days)} Hari`;
@@ -357,11 +395,20 @@ export function getFrequencyBadgeLabel(
   if (campaign.frequency_type === 'weekly') {
     return `${Math.max(1, campaign.weekly_target)}x / Minggu`;
   }
+  if ((campaign.daily_target || 1) > 1) {
+    return `Harian ${campaign.daily_target}x/hari`;
+  }
   return 'Harian';
 }
 
-export function getProgressUnitLabel(frequencyType: FrequencyType): string {
-  return frequencyType === 'daily' ? 'hari' : 'sesi';
+export function getProgressUnitLabel(
+  frequencyType: FrequencyType,
+  dailyTarget = 1
+): string {
+  if (frequencyType === 'daily') {
+    return dailyTarget > 1 ? 'poin' : 'hari';
+  }
+  return 'sesi';
 }
 
 export function allocateMonumentSlot(

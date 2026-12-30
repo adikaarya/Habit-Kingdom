@@ -19,9 +19,16 @@ export async function DELETE(
       return NextResponse.json({ error: 'Belum masuk akun.' }, { status: 401 });
     }
 
+    const { data: existing } = await supabase
+      .from('campaigns')
+      .select('id, grid_x, grid_y, lore_name, habit_text, archetype, lead_advisor, dialogue_pool')
+      .eq('id', id)
+      .eq('user_id', user.id)
+      .maybeSingle();
+
     const { error } = await supabase
       .from('campaigns')
-      .update({ status: 'archived' })
+      .update({ status: 'archived', grid_x: null, grid_y: null })
       .eq('id', id)
       .eq('user_id', user.id);
 
@@ -29,11 +36,24 @@ export async function DELETE(
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ ok: true, id });
+    return NextResponse.json({
+      ok: true,
+      id,
+      previous: existing
+        ? {
+            grid_x: existing.grid_x,
+            grid_y: existing.grid_y,
+            lore_name: existing.lore_name,
+            habit_text: existing.habit_text,
+            archetype: existing.archetype,
+            lead_advisor: existing.lead_advisor,
+          }
+        : null,
+    });
   } catch (err) {
     console.error('DELETE /api/habits/[id] failed:', err);
     return NextResponse.json(
-      { error: 'Gagal mengarsipkan kampanye.' },
+      { error: 'Gagal membongkar kampanye.' },
       { status: 500 }
     );
   }

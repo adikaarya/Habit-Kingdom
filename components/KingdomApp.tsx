@@ -15,22 +15,25 @@ import {
   Swords,
 } from 'lucide-react';
 import {
-  allocateMonumentSlot,
   computeCastleLevel,
   computeVisualStage,
   formatIndonesianHeaderDate,
   getCampaignCycleWindow,
   getCampaignStartDate,
   getLocalDateString,
+  getLogCompletedCount,
   getRunningDayNumber,
   getWeekStartDate,
   hydrateCampaignState,
 } from '@/lib/dates';
+import { findNextAvailableTile, isTileAvailable } from '@/lib/iso-map';
 import {
   isSfxMuted,
+  playBulldozeSfx,
   playDoneSfx,
   playMissSfx,
   playMonumentSfx,
+  playPlaceSfx,
   playStageUpSfx,
   playTapSfx,
   playTruceSfx,
@@ -49,10 +52,14 @@ import type {
   VisualFeedbackEvent,
 } from '@/lib/types';
 import AddHabitModal, { type CreateHabitConfirmPayload } from './AddHabitModal';
+import BuildingInspector, { type InspectorTarget } from './BuildingInspector';
 import ChronicleTab from './ChronicleTab';
 import CouncilPanel from './CouncilPanel';
 import HabitCard from './HabitCard';
-import KingdomCanvas from './KingdomCanvas';
+import KingdomCanvas, {
+  type InspectedSelection,
+  type MapMode,
+} from './KingdomCanvas';
 
 interface KingdomAppProps {
   mode: 'live' | 'demo';
@@ -60,52 +67,63 @@ interface KingdomAppProps {
   userEmail?: string | null;
 }
 
-const DEMO_STORAGE_KEY = 'kerajaan-habit-demo-state-v1_1';
+const DEMO_STORAGE_KEY = 'kerajaan-habit-demo-state-v1_2';
 
-function normalizeDemoState(
-  raw: KingdomStateResponse
-): KingdomStateResponse {
+function normalizeDemoState(raw: KingdomStateResponse): KingdomStateResponse {
   const timezone = raw.kingdom?.timezone || 'Asia/Jakarta';
   const currentToday = getLocalDateString(timezone);
 
   const allLogs = Array.isArray(raw.recentLogs) ? raw.recentLogs : [];
   const storedTodayLogs = Array.isArray(raw.todayLogs) ? raw.todayLogs : [];
 
-  // Merge logs uniquely by campaign_id + log_date so refresh never loses locks
   const logMap = new Map<string, DailyLog>();
   for (const l of [...allLogs, ...storedTodayLogs]) {
     if (!l?.campaign_id || !l?.log_date) continue;
-    logMap.set(`${l.campaign_id}:${l.log_date.slice(0, 10)}`, {
+    const key = `${l.campaign_id}:${l.log_date.slice(0, 10)}`;
+    logMap.set(key, {
       ...l,
       log_date: l.log_date.slice(0, 10),
+      completed_count: getLogCompletedCount(l),
     });
   }
   const mergedLogs = Array.from(logMap.values());
   const todayLogs = mergedLogs.filter((l) => l.log_date === currentToday);
 
   const monuments: Monument[] = Array.isArray(raw.monuments)
-    ? raw.monuments.map((m, idx) => ({
+    ? raw.monuments.map((m) => ({
         ...m,
         started_date: m.started_date ?? null,
         is_visible_on_map:
           typeof m.is_visible_on_map === 'boolean' ? m.is_visible_on_map : true,
-        slot_id:
-          m.slot_id !== undefined
-            ? m.slot_id
-            : idx < 3
-              ? `d1_monument_${idx + 1}`
-              : null,
+        grid_x: typeof m.grid_x === 'number' ? m.grid_x : null,
+        grid_y: typeof m.grid_y === 'number' ? m.grid_y : null,
       }))
     : [];
 
   const campaigns = raw.campaigns.map((camp) =>
     hydrateCampaignState(
-      camp,
+      {
+        ...camp,
+        daily_target: camp.daily_target || 1,
+        grid_x: typeof camp.grid_x === 'number' ? camp.grid_x : null,
+        grid_y: typeof camp.grid_y === 'number' ? camp.grid_y : null,
+      },
       mergedLogs.filter((l) => l.campaign_id === camp.id),
       currentToday,
       timezone
     )
   );
+
+  // Backfill any missing coords in demo state
+  for (const c of campaigns) {
+    if (c.status === 'active' && (c.grid_x === null || c.grid_y === null)) {
+      const free = findNextAvailableTile(campaigns, monuments, null, c.id);
+      if (free) {
+        c.grid_x = free.gx;
+        c.grid_y = free.gy;
+      }
+    }
+  }
 
   return {
     ...raw,
@@ -137,6 +155,11 @@ export default function KingdomApp({
   );
   const [muted, setMuted] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+  const [mapMode, setMapMode] = useState<MapMode>({ kind: 'inspect' });
+  const [pendingHabitPayload, setPendingHabitPayload] =
+    useState<CreateHabitConfirmPayload | null>(null);
+  const [inspectedSelection, setInspectedSelection] =
+    useState<InspectedSelection | null>(null);
   const [busyCampaignId, setBusyCampaignId] = useState<string | null>(null);
   const [busyMonumentId, setBusyMonumentId] = useState<string | null>(null);
   const [busyTruce, setBusyTruce] = useState(false);
@@ -211,29 +234,86 @@ export default function KingdomApp({
 
   const completedTodayCount = useMemo(
     () =>
-      activeCampaigns.filter(
-        (c) => (c.today_status ?? todayLogMap.get(c.id)?.status) === 'done'
-      ).length,
+      activeCampaigns.filter((c) => {
+        const freq = c.frequency_type || 'daily';
+        const dailyTarget = Math.max(1, c.daily_target || 1);
+        const tCount =
+          typeof c.today_count === 'number'
+            ? c.today_count
+            : todayLogMap.get(c.id)
+              ? getLogCompletedCount(todayLogMap.get(c.id)!)
+              : 0;
+        if (freq === 'daily') return tCount >= dailyTarget;
+        return tCount > 0 || Boolean(c.cycle_completed);
+      }).length,
     [activeCampaigns, todayLogMap]
   );
 
   const visibleMonumentsCount = useMemo(
-    () => state.monuments.filter((m) => m.is_visible_on_map && m.slot_id).length,
+    () =>
+      state.monuments.filter(
+        (m) =>
+          m.is_visible_on_map &&
+          typeof m.grid_x === 'number' &&
+          typeof m.grid_y === 'number'
+      ).length,
     [state.monuments]
   );
 
+  const inspectorTarget: InspectorTarget | null = useMemo(() => {
+    if (!inspectedSelection) return null;
+    if (inspectedSelection.kind === 'campaign') {
+      const camp = state.campaigns.find(
+        (c) => c.id === inspectedSelection.id && c.status === 'active'
+      );
+      return camp ? { kind: 'campaign', campaign: camp } : null;
+    }
+    const mon = state.monuments.find((m) => m.id === inspectedSelection.id);
+    return mon ? { kind: 'monument', monument: mon } : null;
+  }, [inspectedSelection, state.campaigns, state.monuments]);
+
+  // Helper to scroll smoothly to map when entering placement/move/rebuild mode
+  const focusMapForCityBuilder = () => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  // Multi-session daily + flexible weekly (>1x/day) check-in handler
   const handleCheckIn = async (campaign: Campaign, status: 'done' | 'miss') => {
-    // Layer 3 UI guard: reject duplicate check-in immediately
-    if (
-      campaign.today_status != null ||
-      campaign.cycle_completed ||
-      todayLogMap.has(campaign.id)
-    ) {
-      return;
+    const frequencyType = campaign.frequency_type || 'daily';
+    const dailyTarget = Math.min(10, Math.max(1, campaign.daily_target || 1));
+    const weeklyTarget = Math.min(14, Math.max(1, campaign.weekly_target || 1));
+    const existingTodayLog = todayLogMap.get(campaign.id);
+    const todayCount =
+      typeof campaign.today_count === 'number'
+        ? campaign.today_count
+        : existingTodayLog
+          ? getLogCompletedCount(existingTodayLog)
+          : 0;
+    const cycleDoneCount = campaign.cycle_done_count ?? todayCount;
+
+    if (status === 'miss') {
+      if (existingTodayLog || todayCount > 0 || campaign.cycle_completed) return;
+    } else {
+      if (
+        existingTodayLog?.status === 'miss' ||
+        existingTodayLog?.status === 'truce'
+      ) {
+        return;
+      }
+      if (frequencyType === 'daily' && todayCount >= dailyTarget) return;
+      if (frequencyType === 'every_n_days' && cycleDoneCount >= 1) return;
+      if (frequencyType === 'weekly' && cycleDoneCount >= weeklyTarget) return;
     }
 
     setBannerError(null);
     setBusyCampaignId(campaign.id);
+
+    const targetCoords =
+      typeof campaign.grid_x === 'number' && typeof campaign.grid_y === 'number'
+        ? { gx: campaign.grid_x, gy: campaign.grid_y }
+        : null;
 
     try {
       if (mode === 'demo') {
@@ -243,25 +323,36 @@ export default function KingdomApp({
           const d = l.log_date.slice(0, 10);
           return d >= cycleWindow.cycleStart && d <= cycleWindow.cycleEnd;
         });
-        const doneInCycle = existingCycleLogs.filter(
-          (l) => l.status === 'done'
-        ).length;
+        const doneInCycle = existingCycleLogs
+          .filter((l) => l.status === 'done')
+          .reduce((sum, l) => sum + getLogCompletedCount(l), 0);
 
-        if (campaign.frequency_type === 'every_n_days' && doneInCycle >= 1) {
+        if (frequencyType === 'every_n_days' && doneInCycle >= 1) return;
+        if (
+          frequencyType === 'weekly' &&
+          status === 'done' &&
+          doneInCycle >= weeklyTarget
+        ) {
           return;
         }
         if (
-          campaign.frequency_type === 'weekly' &&
+          frequencyType === 'daily' &&
           status === 'done' &&
-          doneInCycle >= Math.max(1, campaign.weekly_target || 1)
+          todayCount >= dailyTarget
         ) {
           return;
         }
 
         const finalStatus: DailyLog['status'] =
           status === 'miss' && isTruceActive ? 'truce' : status;
-        const newDelta: -1 | 0 | 1 =
+        const newDelta =
           finalStatus === 'done' ? 1 : finalStatus === 'miss' ? -1 : 0;
+
+        const nextCount = finalStatus === 'done' ? todayCount + 1 : 0;
+        const nextDeltaLog =
+          finalStatus === 'done'
+            ? (Number(existingTodayLog?.delta_days) || todayCount) + 1
+            : newDelta;
 
         const prevStage = computeVisualStage(
           campaign.progress_days,
@@ -276,12 +367,13 @@ export default function KingdomApp({
         const stageUp = newStage > prevStage && !completedNow;
 
         const savedLog: DailyLog = {
-          id: `demo-log-${campaign.id}-${today}`,
+          id: existingTodayLog?.id || `demo-log-${campaign.id}-${today}`,
           user_id: state.kingdom.user_id,
           campaign_id: campaign.id,
           log_date: today,
           status: finalStatus,
-          delta_days: newDelta,
+          delta_days: nextDeltaLog,
+          completed_count: nextCount,
         };
 
         const nextRecentLogs = [
@@ -314,7 +406,7 @@ export default function KingdomApp({
 
         let nextMonuments: Monument[] = state.monuments;
         if (completedNow) {
-          const freeSlot = allocateMonumentSlot(state.monuments);
+          const hasCoords = targetCoords !== null;
           nextMonuments = [
             {
               id: `demo-mon-${campaign.id}`,
@@ -326,8 +418,12 @@ export default function KingdomApp({
               target_days: campaign.target_days,
               started_date: getCampaignStartDate(campaign, timezone),
               completed_date: today,
-              slot_id: freeSlot,
-              is_visible_on_map: Boolean(freeSlot),
+              slot_id: null,
+              is_visible_on_map: hasCoords,
+              grid_x: hasCoords ? targetCoords.gx : null,
+              grid_y: hasCoords ? targetCoords.gy : null,
+              archetype: campaign.archetype,
+              evolution_stages: campaign.evolution_stages ?? [],
             },
             ...state.monuments.filter((m) => m.campaign_id !== campaign.id),
           ];
@@ -366,7 +462,7 @@ export default function KingdomApp({
 
         setSelectedAdvisor(campaign.lead_advisor);
         setActiveEvent({
-          id: `${Date.now()}-${campaign.id}`,
+          id: `${Date.now()}-${campaign.id}-${nextCount}`,
           kind,
           archetype: completedNow ? 'castle' : campaign.archetype,
           leadAdvisor: campaign.lead_advisor,
@@ -381,11 +477,11 @@ export default function KingdomApp({
                   ? 'TERLINDUNGI'
                   : '-1 POIN',
           statusLine: completedNow
-            ? `Stage 10 tuntas! Monumen "${campaign.lore_name}" berdiri abadi di pelataran.`
+            ? `Stage 10 tuntas! Monumen "${campaign.lore_name}" bersinar abadi di peta.`
             : stageUp
               ? `Evolusi Stage ${newStage}/10 tercapai untuk ${campaign.lore_name}!`
               : kind === 'done'
-                ? `${campaign.habit_text} selesai (+1 poin)`
+                ? `${campaign.habit_text} (${nextCount}/${dailyTarget} hari ini)`
                 : kind === 'truce'
                   ? `Perisai Gencatan melindungi ${campaign.habit_text} (0 penalti)`
                   : `${campaign.habit_text} terlewat (-1 poin, tidak reset ke 0)`,
@@ -398,12 +494,13 @@ export default function KingdomApp({
           variantIndex,
           dialoguePool: campaign.dialogue_pool,
           stageUp: stageUp ? { fromStage: prevStage, toStage: newStage, stageDesc } : null,
+          gridCoords: targetCoords,
           timestamp: Date.now(),
         });
         return;
       }
 
-      // Live Supabase API path (zero Gemini calls!)
+      // Live Supabase API path
       const res = await fetch(`/api/habits/${campaign.id}/checkin`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -412,7 +509,6 @@ export default function KingdomApp({
       const data = await res.json();
 
       if (res.status === 409 && data?.alreadyLogged) {
-        // Hydrate lock cleanly without throwing a scary error
         const lockedLog = data.todayLog as DailyLog | undefined;
         setState((prev) => ({
           ...prev,
@@ -427,6 +523,14 @@ export default function KingdomApp({
               ? {
                   ...c,
                   today_status: data.todayStatus ?? c.today_status ?? 'done',
+                  today_count:
+                    typeof data.todayCount === 'number'
+                      ? data.todayCount
+                      : c.today_count,
+                  cycle_done_count:
+                    typeof data.cycleDoneCount === 'number'
+                      ? data.cycleDoneCount
+                      : c.cycle_done_count,
                   cycle_completed: true,
                 }
               : c
@@ -507,14 +611,14 @@ export default function KingdomApp({
                 ? 'TERLINDUNGI'
                 : '-1 POIN',
         statusLine: completedNow
-          ? `Stage 10 tuntas! Monumen "${updatedCamp.lore_name}" berdiri abadi di pelataran.`
+          ? `Stage 10 tuntas! Monumen "${updatedCamp.lore_name}" berdiri abadi di peta.`
           : stageUp
-            ? `Evolusi Stage ${newStage}/10 tercapai untuk ${updatedCamp.lore_name}!`
+            ? `Evolusi Stage ${newStage}/10 tercapai!`
             : kind === 'done'
               ? `${updatedCamp.habit_text} selesai (+1 poin)`
               : kind === 'truce'
-                ? `Perisai Gencatan melindungi ${updatedCamp.habit_text} (0 penalti)`
-                : `${updatedCamp.habit_text} terlewat (-1 poin, tidak reset ke 0)`,
+                ? `Perisai Gencatan melindungi ${updatedCamp.habit_text}`
+                : `${updatedCamp.habit_text} terlewat (-1 poin)`,
         visualLine:
           kind === 'miss'
             ? updatedCamp.visual_change_miss
@@ -524,10 +628,427 @@ export default function KingdomApp({
         variantIndex,
         dialoguePool: updatedCamp.dialogue_pool,
         stageUp: stageUp ? { fromStage: prevStage, toStage: newStage, stageDesc } : null,
+        gridCoords: targetCoords,
         timestamp: Date.now(),
       });
     } catch {
       setBannerError('Gagal terhubung ke server. Silakan coba lagi.');
+    } finally {
+      setBusyCampaignId(null);
+    }
+  };
+
+  // Step 1 of creating a habit: save payload and enter Placement Mode on the isometric grid!
+  const handleStartPlaceHabit = (payload: CreateHabitConfirmPayload) => {
+    setBannerError(null);
+    setPendingHabitPayload(payload);
+    setMapMode({
+      kind: 'place',
+      label: `Pilih lokasi bangun: ${payload.interpretation.lore_name}`,
+    });
+    focusMapForCityBuilder();
+  };
+
+  const handleStartMoveCampaign = (campaign: Campaign) => {
+    setBannerError(null);
+    setMapMode({
+      kind: 'move-campaign',
+      id: campaign.id,
+      label: `Pindahkan "${campaign.lore_name}"`,
+    });
+    focusMapForCityBuilder();
+  };
+
+  const handleStartMoveMonument = (monument: Monument) => {
+    setBannerError(null);
+    setMapMode({
+      kind: 'move-monument',
+      id: monument.id,
+      label: `Pindahkan Monumen "${monument.lore_name}"`,
+    });
+    focusMapForCityBuilder();
+  };
+
+  const handleStartRebuildMonument = (monument: Monument) => {
+    setBannerError(null);
+    setMapMode({
+      kind: 'rebuild-monument',
+      id: monument.id,
+      label: `Bangun ulang "${monument.lore_name}"`,
+    });
+    focusMapForCityBuilder();
+  };
+
+  const handleCancelMapMode = () => {
+    setMapMode({ kind: 'inspect' });
+    setPendingHabitPayload(null);
+  };
+
+  const handlePickGridTile = async (gx: number, gy: number) => {
+    if (mapMode.kind === 'inspect') return;
+    setBannerError(null);
+
+    const excludeId =
+      mapMode.kind === 'move-campaign' ||
+      mapMode.kind === 'move-monument' ||
+      mapMode.kind === 'rebuild-monument'
+        ? mapMode.id
+        : undefined;
+
+    if (!isTileAvailable(gx, gy, state.campaigns, state.monuments, excludeId)) {
+      setBannerError(
+        `Petak (${gx}, ${gy}) tidak bisa dibangun atau sudah terisi. Pilih petak rumput hijau.`
+      );
+      return;
+    }
+
+    // PLACE NEW HABIT
+    if (mapMode.kind === 'place' && pendingHabitPayload) {
+      const payload = pendingHabitPayload;
+      try {
+        if (mode === 'demo') {
+          const baseCreated: Campaign = {
+            id: `demo-campaign-${Date.now()}`,
+            user_id: state.kingdom.user_id,
+            kingdom_id: state.kingdom.id,
+            habit_text: payload.habitText,
+            counter_bad_habit: payload.interpretation.counter_bad_habit,
+            archetype: payload.interpretation.archetype,
+            lead_advisor: payload.interpretation.lead_advisor,
+            lore_name: payload.interpretation.lore_name,
+            lore_desc: payload.interpretation.lore_desc,
+            visual_change_done: payload.interpretation.visual_change_done,
+            visual_change_miss: payload.interpretation.visual_change_miss,
+            progress_days: 0,
+            target_days: payload.targetDays,
+            status: 'active',
+            started_at: today,
+            frequency_type: payload.frequencyType,
+            interval_days: payload.intervalDays,
+            weekly_target: payload.weeklyTarget,
+            daily_target: payload.dailyTarget,
+            grid_x: gx,
+            grid_y: gy,
+            evolution_stages: payload.interpretation.evolution_stages,
+            dialogue_pool: payload.interpretation.dialogue_pool,
+            completed_at: null,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          };
+          const created = hydrateCampaignState(baseCreated, [], today, timezone);
+          const nextCampaigns = [...state.campaigns, created];
+          const nextState: KingdomStateResponse = {
+            ...state,
+            campaigns: nextCampaigns,
+            castleLevel: computeCastleLevel(nextCampaigns, state.monuments),
+          };
+          setState(nextState);
+          persistDemo(nextState);
+          playPlaceSfx();
+          setSelectedAdvisor(created.lead_advisor);
+          setActiveEvent({
+            id: `${Date.now()}-create`,
+            kind: 'create',
+            archetype: created.archetype,
+            leadAdvisor: created.lead_advisor,
+            campaignTitle: created.habit_text,
+            calloutText: 'DIBANGUN!',
+            statusLine: `"${created.lore_name}" berdiri di petak (${gx}, ${gy}).`,
+            visualLine: created.visual_change_done,
+            variantIndex: 0,
+            dialoguePool: created.dialogue_pool,
+            gridCoords: { gx, gy },
+            timestamp: Date.now(),
+          });
+        } else {
+          const res = await fetch('/api/habits', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              habitText: payload.habitText,
+              targetDays: payload.targetDays,
+              targetPoints: payload.targetDays,
+              frequencyType: payload.frequencyType,
+              intervalDays: payload.intervalDays,
+              weeklyTarget: payload.weeklyTarget,
+              dailyTarget: payload.dailyTarget,
+              grid_x: gx,
+              grid_y: gy,
+              ...payload.interpretation,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            setBannerError(data?.error || 'Gagal menempatkan bangunan baru.');
+            return;
+          }
+          const created = data.campaign as Campaign;
+          setState((prev) => {
+            const nextCampaigns = [...prev.campaigns, created];
+            return {
+              ...prev,
+              campaigns: nextCampaigns,
+              castleLevel: computeCastleLevel(nextCampaigns, prev.monuments),
+            };
+          });
+          playPlaceSfx();
+          setSelectedAdvisor(created.lead_advisor);
+          setActiveEvent({
+            id: `${Date.now()}-create`,
+            kind: 'create',
+            archetype: created.archetype,
+            leadAdvisor: created.lead_advisor,
+            campaignTitle: created.habit_text,
+            calloutText: 'DIBANGUN!',
+            statusLine: `"${created.lore_name}" berdiri di petak (${gx}, ${gy}).`,
+            visualLine: created.visual_change_done,
+            variantIndex: 0,
+            dialoguePool: created.dialogue_pool,
+            gridCoords: { gx, gy },
+            timestamp: Date.now(),
+          });
+        }
+      } catch {
+        setBannerError('Gagal menyimpan bangunan baru.');
+        return;
+      } finally {
+        setMapMode({ kind: 'inspect' });
+        setPendingHabitPayload(null);
+      }
+      return;
+    }
+
+    // MOVE ACTIVE CAMPAIGN BUILDING
+    if (mapMode.kind === 'move-campaign') {
+      const campId = mapMode.id;
+      setBusyCampaignId(campId);
+      try {
+        if (mode === 'demo') {
+          const nextCampaigns = state.campaigns.map((c) =>
+            c.id === campId ? { ...c, grid_x: gx, grid_y: gy } : c
+          );
+          const nextState = { ...state, campaigns: nextCampaigns };
+          setState(nextState);
+          persistDemo(nextState);
+          playPlaceSfx();
+        } else {
+          const res = await fetch(`/api/habits/${campId}/move`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ grid_x: gx, grid_y: gy }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            setBannerError(data?.error || 'Gagal memindahkan bangunan.');
+            return;
+          }
+          const moved = data.campaign as Campaign;
+          setState((prev) => ({
+            ...prev,
+            campaigns: prev.campaigns.map((c) => (c.id === moved.id ? moved : c)),
+          }));
+          playPlaceSfx();
+        }
+      } catch {
+        setBannerError('Gagal memindahkan bangunan.');
+      } finally {
+        setBusyCampaignId(null);
+        setMapMode({ kind: 'inspect' });
+      }
+      return;
+    }
+
+    // MOVE OR REBUILD MONUMENT
+    if (mapMode.kind === 'move-monument' || mapMode.kind === 'rebuild-monument') {
+      const monId = mapMode.id;
+      setBusyMonumentId(monId);
+      try {
+        if (mode === 'demo') {
+          const nextMonuments = state.monuments.map((m) =>
+            m.id === monId
+              ? { ...m, is_visible_on_map: true, grid_x: gx, grid_y: gy }
+              : m
+          );
+          const nextState = { ...state, monuments: nextMonuments };
+          setState(nextState);
+          persistDemo(nextState);
+          playPlaceSfx();
+        } else {
+          const res = await fetch(`/api/monuments/${monId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              is_visible_on_map: true,
+              grid_x: gx,
+              grid_y: gy,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            setBannerError(data?.error || 'Gagal menempatkan monumen.');
+            return;
+          }
+          setState((prev) => ({
+            ...prev,
+            monuments: data.monuments as Monument[],
+          }));
+          playPlaceSfx();
+        }
+      } catch {
+        setBannerError('Gagal menempatkan monumen.');
+      } finally {
+        setBusyMonumentId(null);
+        setMapMode({ kind: 'inspect' });
+      }
+    }
+  };
+
+  const handleAutoPickTile = () => {
+    const excludeId =
+      mapMode.kind === 'move-campaign' ||
+      mapMode.kind === 'move-monument' ||
+      mapMode.kind === 'rebuild-monument'
+        ? mapMode.id
+        : undefined;
+
+    // In move mode, avoid picking the building's own current tile so auto-pick actually moves it
+    let currentCoords: { gx: number; gy: number } | null = null;
+    if (mapMode.kind === 'move-campaign') {
+      const c = state.campaigns.find((x) => x.id === mapMode.id);
+      if (c && typeof c.grid_x === 'number' && typeof c.grid_y === 'number') {
+        currentCoords = { gx: c.grid_x, gy: c.grid_y };
+      }
+    } else if (mapMode.kind === 'move-monument') {
+      const m = state.monuments.find((x) => x.id === mapMode.id);
+      if (m && typeof m.grid_x === 'number' && typeof m.grid_y === 'number') {
+        currentCoords = { gx: m.grid_x, gy: m.grid_y };
+      }
+    }
+
+    const campaignsForPick = currentCoords
+      ? [
+          ...state.campaigns,
+          {
+            id: '__avoid_current__',
+            status: 'active' as const,
+            grid_x: currentCoords.gx,
+            grid_y: currentCoords.gy,
+          } as Campaign,
+        ]
+      : state.campaigns;
+
+    const free = findNextAvailableTile(
+      campaignsForPick,
+      state.monuments,
+      null,
+      excludeId
+    );
+    if (!free) {
+      setBannerError(
+        'Tidak ada petak rumput kosong tersisa di peta. Pindahkan atau bongkar salah satu bangunan terlebih dahulu.'
+      );
+      return;
+    }
+    void handlePickGridTile(free.gx, free.gy);
+  };
+
+  const handleBulldozeMonument = async (monument: Monument) => {
+    setBannerError(null);
+    setBusyMonumentId(monument.id);
+    try {
+      if (mode === 'demo') {
+        const nextMonuments = state.monuments.map((m) =>
+          m.id === monument.id
+            ? { ...m, is_visible_on_map: false, grid_x: null, grid_y: null, slot_id: null }
+            : m
+        );
+        const nextState = { ...state, monuments: nextMonuments };
+        setState(nextState);
+        persistDemo(nextState);
+        playBulldozeSfx();
+        return;
+      }
+
+      const res = await fetch(`/api/monuments/${monument.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_visible_on_map: false }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBannerError(data?.error || 'Gagal membongkar monumen.');
+        return;
+      }
+      setState((prev) => ({
+        ...prev,
+        monuments: data.monuments as Monument[],
+      }));
+      playBulldozeSfx();
+    } catch {
+      setBannerError('Gagal membongkar monumen.');
+    } finally {
+      setBusyMonumentId(null);
+    }
+  };
+
+  // Delete active habit BEFORE completion -> bulldoze dust + sad chibi villagers + empathetic Council!
+  const handleDeleteCampaign = async (campaign: Campaign) => {
+    setBusyCampaignId(campaign.id);
+    setBannerError(null);
+    const prevCoords =
+      typeof campaign.grid_x === 'number' && typeof campaign.grid_y === 'number'
+        ? { gx: campaign.grid_x, gy: campaign.grid_y }
+        : null;
+
+    try {
+      if (mode === 'demo') {
+        const nextCampaigns = state.campaigns.map((c) =>
+          c.id === campaign.id
+            ? { ...c, status: 'archived' as const, grid_x: null, grid_y: null }
+            : c
+        );
+        const nextState = {
+          ...state,
+          campaigns: nextCampaigns,
+          castleLevel: computeCastleLevel(nextCampaigns, state.monuments),
+        };
+        setState(nextState);
+        persistDemo(nextState);
+      } else {
+        const res = await fetch(`/api/habits/${campaign.id}`, {
+          method: 'DELETE',
+        });
+        if (!res.ok) {
+          setBannerError('Gagal membongkar kampanye.');
+          return;
+        }
+        setState((prev) => {
+          const nextCampaigns = prev.campaigns.filter((c) => c.id !== campaign.id);
+          return {
+            ...prev,
+            campaigns: nextCampaigns,
+            castleLevel: computeCastleLevel(nextCampaigns, prev.monuments),
+          };
+        });
+      }
+
+      playBulldozeSfx();
+      setSelectedAdvisor(campaign.lead_advisor);
+      setActiveEvent({
+        id: `${Date.now()}-bulldoze-${campaign.id}`,
+        kind: 'bulldoze',
+        archetype: campaign.archetype,
+        leadAdvisor: campaign.lead_advisor,
+        campaignTitle: campaign.lore_name,
+        calloutText: 'DIRUNTUHKAN...',
+        statusLine: `Bangunan "${campaign.lore_name}" di-bulldoze sebelum selesai.`,
+        visualLine:
+          'Rakyat chibi tampak sedih melihat reruntuhan, namun Dewan tetap mendukung Baginda.',
+        variantIndex: 0,
+        dialoguePool: campaign.dialogue_pool,
+        gridCoords: prevCoords,
+        timestamp: Date.now(),
+      });
     } finally {
       setBusyCampaignId(null);
     }
@@ -563,6 +1084,7 @@ export default function KingdomApp({
             log_date: today,
             status: 'truce',
             delta_days: 0,
+            completed_count: 0,
           };
           const tIdx = nextTodayLogs.findIndex((l) => l.campaign_id === camp.id);
           if (tIdx >= 0) nextTodayLogs[tIdx] = truceLog;
@@ -602,7 +1124,7 @@ export default function KingdomApp({
           campaignTitle: 'Gencatan Senjata Hari Ini',
           calloutText: 'PERISAI AKTIF!',
           statusLine: 'Gencatan Senjata aktif untuk hari ini.',
-          visualLine: 'Perisai biru melindungi gerbang selatan dari penalti.',
+          visualLine: 'Perisai biru melindungi kerajaan dari penalti.',
           variantIndex: 0,
           dialoguePool:
             state.campaigns[0]?.dialogue_pool ?? ({} as Campaign['dialogue_pool']),
@@ -634,7 +1156,7 @@ export default function KingdomApp({
         campaignTitle: 'Gencatan Senjata Hari Ini',
         calloutText: 'PERISAI AKTIF!',
         statusLine: 'Gencatan Senjata aktif untuk hari ini.',
-        visualLine: 'Perisai biru melindungi gerbang selatan dari penalti.',
+        visualLine: 'Perisai biru melindungi kerajaan dari penalti.',
         variantIndex: 0,
         dialoguePool:
           state.campaigns[0]?.dialogue_pool ?? ({} as Campaign['dialogue_pool']),
@@ -644,207 +1166,6 @@ export default function KingdomApp({
       setBannerError('Gagal mengaktifkan Gencatan.');
     } finally {
       setBusyTruce(false);
-    }
-  };
-
-  const handleCreateHabit = async ({
-    habitText,
-    targetDays,
-    frequencyType,
-    intervalDays,
-    weeklyTarget,
-    interpretation,
-  }: CreateHabitConfirmPayload) => {
-    if (mode === 'demo') {
-      const baseCreated: Campaign = {
-        id: `demo-campaign-${Date.now()}`,
-        user_id: state.kingdom.user_id,
-        kingdom_id: state.kingdom.id,
-        habit_text: habitText,
-        counter_bad_habit: interpretation.counter_bad_habit,
-        archetype: interpretation.archetype,
-        lead_advisor: interpretation.lead_advisor,
-        lore_name: interpretation.lore_name,
-        lore_desc: interpretation.lore_desc,
-        visual_change_done: interpretation.visual_change_done,
-        visual_change_miss: interpretation.visual_change_miss,
-        progress_days: 0,
-        target_days: targetDays,
-        status: 'active',
-        started_at: today,
-        frequency_type: frequencyType,
-        interval_days: intervalDays,
-        weekly_target: weeklyTarget,
-        evolution_stages: interpretation.evolution_stages,
-        dialogue_pool: interpretation.dialogue_pool,
-        completed_at: null,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      };
-      const created = hydrateCampaignState(baseCreated, [], today, timezone);
-      const nextCampaigns = [...state.campaigns, created];
-      const nextState: KingdomStateResponse = {
-        ...state,
-        campaigns: nextCampaigns,
-        castleLevel: computeCastleLevel(nextCampaigns, state.monuments),
-      };
-      setState(nextState);
-      persistDemo(nextState);
-      playDoneSfx();
-      setSelectedAdvisor(created.lead_advisor);
-      setActiveEvent({
-        id: `${Date.now()}-create`,
-        kind: 'create',
-        archetype: created.archetype,
-        leadAdvisor: created.lead_advisor,
-        campaignTitle: created.habit_text,
-        calloutText: 'KAMPANYE BARU!',
-        statusLine: `Kampanye "${created.lore_name}" dimulai.`,
-        visualLine: created.visual_change_done,
-        variantIndex: 0,
-        dialoguePool: created.dialogue_pool,
-        timestamp: Date.now(),
-      });
-      return;
-    }
-
-    const res = await fetch('/api/habits', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        habitText,
-        targetDays,
-        targetPoints: targetDays,
-        frequencyType,
-        intervalDays,
-        weeklyTarget,
-        ...interpretation,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data?.error || 'Gagal menyimpan kampanye.');
-    }
-
-    const created = data.campaign as Campaign;
-    setState((prev) => {
-      const nextCampaigns = [...prev.campaigns, created];
-      return {
-        ...prev,
-        campaigns: nextCampaigns,
-        castleLevel: computeCastleLevel(nextCampaigns, prev.monuments),
-      };
-    });
-    playDoneSfx();
-    setSelectedAdvisor(created.lead_advisor);
-    setActiveEvent({
-      id: `${Date.now()}-create`,
-      kind: 'create',
-      archetype: created.archetype,
-      leadAdvisor: created.lead_advisor,
-      campaignTitle: created.habit_text,
-      calloutText: 'KAMPANYE BARU!',
-      statusLine: `Kampanye "${created.lore_name}" dimulai.`,
-      visualLine: created.visual_change_done,
-      variantIndex: 0,
-      dialoguePool: created.dialogue_pool,
-      timestamp: Date.now(),
-    });
-  };
-
-  const handleToggleMonumentVisibility = async (monument: Monument) => {
-    setBannerError(null);
-    setBusyMonumentId(monument.id);
-    const nextVisible = !monument.is_visible_on_map;
-
-    try {
-      if (mode === 'demo') {
-        let nextSlot: string | null = null;
-        if (nextVisible) {
-          nextSlot = allocateMonumentSlot(
-            state.monuments,
-            monument.slot_id,
-            monument.id
-          );
-          if (!nextSlot) {
-            setBannerError(
-              'Semua 3 slot Monumen di Distrik 1 sedang terisi. Sembunyikan salah satu monumen dulu agar tidak tumpang tindih.'
-            );
-            return;
-          }
-        }
-
-        const nextMonuments = state.monuments.map((m) =>
-          m.id === monument.id
-            ? { ...m, is_visible_on_map: nextVisible, slot_id: nextSlot }
-            : m
-        );
-        const nextState: KingdomStateResponse = {
-          ...state,
-          monuments: nextMonuments,
-        };
-        setState(nextState);
-        persistDemo(nextState);
-        playTapSfx();
-        return;
-      }
-
-      const res = await fetch(`/api/monuments/${monument.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ is_visible_on_map: nextVisible }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setBannerError(data?.error || 'Gagal mengatur tampilan monumen.');
-        return;
-      }
-      setState((prev) => ({
-        ...prev,
-        monuments: data.monuments as Monument[],
-      }));
-      playTapSfx();
-    } catch {
-      setBannerError('Gagal memperbarui slot monumen.');
-    } finally {
-      setBusyMonumentId(null);
-    }
-  };
-
-  const handleArchiveCampaign = async (campaign: Campaign) => {
-    setBusyCampaignId(campaign.id);
-    try {
-      if (mode === 'demo') {
-        const nextCampaigns = state.campaigns.map((c) =>
-          c.id === campaign.id ? { ...c, status: 'archived' as const } : c
-        );
-        const nextState = {
-          ...state,
-          campaigns: nextCampaigns,
-          castleLevel: computeCastleLevel(nextCampaigns, state.monuments),
-        };
-        setState(nextState);
-        persistDemo(nextState);
-        return;
-      }
-
-      const res = await fetch(`/api/habits/${campaign.id}`, {
-        method: 'DELETE',
-      });
-      if (!res.ok) {
-        setBannerError('Gagal mengarsipkan kampanye.');
-        return;
-      }
-      setState((prev) => {
-        const nextCampaigns = prev.campaigns.filter((c) => c.id !== campaign.id);
-        return {
-          ...prev,
-          campaigns: nextCampaigns,
-          castleLevel: computeCastleLevel(nextCampaigns, prev.monuments),
-        };
-      });
-    } finally {
-      setBusyCampaignId(null);
     }
   };
 
@@ -866,7 +1187,7 @@ export default function KingdomApp({
           summary_json: {
             headline:
               done > 0
-                ? `Pekan ini ${done} aksi baik menjaga kerajaan tetap terang dan tenang.`
+                ? `Pekan ini ${done} hari aktif menjaga kerajaan tetap makmur.`
                 : 'Semua penasihat siap menemani langkah pertama pekan ini.',
             focus_recommendation:
               'Pertahankan satu kebiasaan kecil sebelum tengah hari agar momentum makin ringan.',
@@ -879,8 +1200,8 @@ export default function KingdomApp({
             perspectives: {
               vizier: `Ritme kerajaan terasa stabil dengan ${done} catatan selesai. Langkah kecil yang tenang jauh lebih bertahan lama.`,
               commander: `Benteng terjaga baik pekan ini. Pastikan jam tidur cukup agar pasukan siap menghadapi pekan depan.`,
-              ustad: `Syukuri setiap ikhtiar baik yang telah terlaksana, dan jangan ragu memakai Gencatan saat tubuh butuh rehat.`,
-              scientist: `Rasio tercatat ${done} selesai dan ${miss} terlewat. Atur pemicu sederhana di pagi hari agar keputusan terasa lebih ringan.`,
+              ustad: `Syukuri setiap ikhtiar baik yang telah terlaksana, termasuk poin parsial yang tetap dihargai.`,
+              scientist: `Rasio tercatat ${done} selesai dan ${miss} terlewat. Atur pemicu sederhana di pagi hari agar konsistensi ringan.`,
             },
           },
         };
@@ -931,11 +1252,11 @@ export default function KingdomApp({
               <h1 className="text-base font-extrabold leading-tight text-[#231b2e] sm:text-lg">
                 Kerajaan Habit
               </h1>
-              <span className="rounded-full border border-[#cfb695] bg-[#f7efe0] px-1.5 py-0.5 text-[9px] font-bold text-[#6e473b]">
-                v1.1
+              <span className="rounded-full border border-amber-500 bg-amber-100 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-950">
+                v1.2
               </span>
               {mode === 'demo' && (
-                <span className="rounded-full border border-amber-400 bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                <span className="rounded-full border border-amber-400 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">
                   Mode Demo
                 </span>
               )}
@@ -988,15 +1309,8 @@ export default function KingdomApp({
           <strong>Selamat datang kembali, Baginda!</strong> Selama{' '}
           {state.rolloverSummary.skippedDays} hari terakhir, sistem membatasi
           penalti maksimal <strong>-3 poin per kampanye</strong> (total -
-          {state.rolloverSummary.appliedPenaltyDays} poin) agar progres kerajaan
-          tetap terjaga.
-          {state.rolloverSummary.truceProtectedDays > 0 && (
-            <>
-              {' '}
-              Perisai Gencatan melindungi{' '}
-              {state.rolloverSummary.truceProtectedDays} catatan.
-            </>
-          )}
+          {state.rolloverSummary.appliedPenaltyDays} poin) agar progres tetap
+          terjaga. Poin parsial yang sempat dicatat tetap aman tanpa penalti.
         </div>
       )}
 
@@ -1032,6 +1346,14 @@ export default function KingdomApp({
               muted={muted}
               onToggleMute={toggleMute}
               activeEvent={activeEvent}
+              mapMode={mapMode}
+              onCancelMapMode={handleCancelMapMode}
+              onAutoPickTile={handleAutoPickTile}
+              onPickGridTile={handlePickGridTile}
+              onSelectBuilding={(sel) => {
+                playTapSfx();
+                setInspectedSelection(sel);
+              }}
             />
           </div>
 
@@ -1096,7 +1418,7 @@ export default function KingdomApp({
             </button>
           </div>
 
-          {/* Tabs: Kampanye vs Kronik */}
+          {/* Tabs: Kampanye vs Babad/Kronik */}
           <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-[#d8c3a5] bg-[#efe3cf] p-1">
             <button
               type="button"
@@ -1122,7 +1444,7 @@ export default function KingdomApp({
               }`}
             >
               <ScrollText className="h-3.5 w-3.5" />
-              Kronik ({state.monuments.length})
+              Babad ({state.monuments.length})
             </button>
           </div>
 
@@ -1145,8 +1467,8 @@ export default function KingdomApp({
                     Belum ada kampanye aktif
                   </p>
                   <p className="mt-1 text-xs text-[#6f533a]">
-                    Tambahkan satu kebiasaan kecil untuk menghidupkan kembali
-                    wilayah kerajaan.
+                    Tambahkan kebiasaan baru dan pilih petak rumput hijau untuk
+                    mulai membangun kota isometrik Baginda.
                   </p>
                 </div>
               ) : (
@@ -1160,7 +1482,10 @@ export default function KingdomApp({
                     isTruceActive={isTruceActive}
                     busy={busyCampaignId === camp.id}
                     onCheckIn={handleCheckIn}
-                    onArchive={handleArchiveCampaign}
+                    onArchive={handleDeleteCampaign}
+                    onInspect={(c) =>
+                      setInspectedSelection({ kind: 'campaign', id: c.id })
+                    }
                   />
                 ))
               )}
@@ -1175,9 +1500,9 @@ export default function KingdomApp({
                   <span className="flex items-center gap-2">
                     <Landmark className="h-4 w-4 text-amber-700" />
                     {visibleMonumentsCount}/{state.monuments.length} Monumen
-                    tampil di peta Distrik 1
+                    berdiri di peta 16×16
                   </span>
-                  <span className="text-[11px] underline">Atur Kronik</span>
+                  <span className="text-[11px] underline">Kelola Babad</span>
                 </button>
               )}
             </div>
@@ -1188,7 +1513,11 @@ export default function KingdomApp({
               loadingCouncil={loadingCouncil}
               busyMonumentId={busyMonumentId}
               onGenerateCouncil={handleGenerateCouncil}
-              onToggleMonumentVisibility={handleToggleMonumentVisibility}
+              onBulldozeMonument={handleBulldozeMonument}
+              onStartRebuildMonument={handleStartRebuildMonument}
+              onInspectMonument={(m) =>
+                setInspectedSelection({ kind: 'monument', id: m.id })
+              }
             />
           )}
         </div>
@@ -1198,7 +1527,23 @@ export default function KingdomApp({
         open={modalOpen}
         mode={mode}
         onClose={() => setModalOpen(false)}
-        onConfirm={handleCreateHabit}
+        onConfirm={handleStartPlaceHabit}
+      />
+
+      <BuildingInspector
+        target={inspectorTarget}
+        timezone={timezone}
+        busy={
+          (inspectorTarget?.kind === 'campaign' &&
+            busyCampaignId === inspectorTarget.campaign.id) ||
+          (inspectorTarget?.kind === 'monument' &&
+            busyMonumentId === inspectorTarget.monument.id)
+        }
+        onClose={() => setInspectedSelection(null)}
+        onStartMoveCampaign={handleStartMoveCampaign}
+        onDeleteCampaign={handleDeleteCampaign}
+        onStartMoveMonument={handleStartMoveMonument}
+        onBulldozeMonument={handleBulldozeMonument}
       />
     </div>
   );
