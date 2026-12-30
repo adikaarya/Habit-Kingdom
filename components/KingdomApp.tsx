@@ -1253,7 +1253,7 @@ export default function KingdomApp({
                 Kerajaan Habit
               </h1>
               <span className="rounded-full border border-amber-500 bg-amber-100 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-950">
-                v1.2
+                v1.2.1
               </span>
               {mode === 'demo' && (
                 <span className="rounded-full border border-amber-400 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">
@@ -1347,6 +1347,7 @@ export default function KingdomApp({
               onToggleMute={toggleMute}
               activeEvent={activeEvent}
               mapMode={mapMode}
+              inspectedSelection={inspectedSelection}
               onCancelMapMode={handleCancelMapMode}
               onAutoPickTile={handleAutoPickTile}
               onPickGridTile={handlePickGridTile}

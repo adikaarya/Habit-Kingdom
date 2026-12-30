@@ -1,12 +1,15 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Hammer,
   Lock,
   MapPin,
   Move,
+  RotateCcw,
   Sparkles,
   Trash2,
   X,
@@ -20,7 +23,6 @@ import {
 } from '@/lib/dates';
 import { buildDefaultEvolutionStages } from '@/lib/fallback-interpret';
 import {
-  getCampaignSpriteKey,
   getMonumentSpriteKey,
   getSpriteKeyForStage,
   getSpritePublicPath,
@@ -55,6 +57,26 @@ export default function BuildingInspector({
 }: BuildingInspectorProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  const targetId = target
+    ? target.kind === 'monument'
+      ? `m:${target.monument.id}`
+      : `c:${target.campaign.id}`
+    : null;
+
+  const currentStage = target
+    ? target.kind === 'monument'
+      ? 10
+      : target.campaign.visual_stage ??
+        computeVisualStage(target.campaign.progress_days, target.campaign.target_days)
+    : 1;
+
+  const [previewStage, setPreviewStage] = useState<number>(currentStage);
+
+  useEffect(() => {
+    setPreviewStage(currentStage);
+    setConfirmDelete(false);
+  }, [targetId, currentStage]);
+
   if (!target) return null;
 
   const isMonument = target.kind === 'monument';
@@ -68,13 +90,8 @@ export default function BuildingInspector({
   const targetPts = isMonument ? target.monument.target_days : target.campaign.target_days;
   const progressPts = isMonument ? target.monument.target_days : target.campaign.progress_days;
   const pct = Math.min(100, Math.round((progressPts / Math.max(1, targetPts)) * 100));
-  const currentStage = isMonument
-    ? 10
-    : target.campaign.visual_stage ?? computeVisualStage(progressPts, targetPts);
-
-  const mainSpriteKey = isMonument
-    ? getMonumentSpriteKey(target.monument)
-    : getCampaignSpriteKey(target.campaign);
+  const dailyTarget = isMonument ? 1 : Math.max(1, target.campaign.daily_target || 1);
+  const frequencyType = isMonument ? 'daily' : target.campaign.frequency_type || 'daily';
 
   const rawStages = isMonument
     ? target.monument.evolution_stages
@@ -87,10 +104,31 @@ export default function BuildingInspector({
   const archMeta = ARCHETYPE_META[archetype];
   const unitLabel = isMonument
     ? 'poin'
-    : getProgressUnitLabel(
-        target.campaign.frequency_type,
-        target.campaign.daily_target || 1
-      );
+    : getProgressUnitLabel(frequencyType, dailyTarget);
+
+  const calcStageInfo = (stageNum: number) => {
+    const reqPoints =
+      stageNum === 1
+        ? 0
+        : stageNum === 10
+          ? targetPts
+          : Math.floor(((stageNum - 1) / 10) * targetPts) + 1;
+    const reqDay =
+      frequencyType === 'daily'
+        ? Math.max(1, Math.ceil(reqPoints / dailyTarget))
+        : Math.max(1, reqPoints);
+    const isCompleted = isMonument || stageNum < currentStage;
+    const isCurrent = !isMonument && stageNum === currentStage;
+    const isLocked = !isMonument && stageNum > currentStage;
+    return { reqPoints, reqDay, isCompleted, isCurrent, isLocked };
+  };
+
+  const previewInfo = calcStageInfo(previewStage);
+  const previewSpriteKey =
+    isMonument && previewStage === 10
+      ? getMonumentSpriteKey(target.monument)
+      : getSpriteKeyForStage(archetype, `${loreName} ${habitText}`, previewStage);
+  const previewDesc = stages[previewStage - 1] ?? fallbackStages[previewStage - 1];
 
   const handleClose = () => {
     setConfirmDelete(false);
@@ -107,47 +145,38 @@ export default function BuildingInspector({
     >
       <div
         id="building-inspector-modal"
-        className="wood-card max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-2xl p-4 sm:p-5"
+        className="wood-card max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl p-4 sm:p-5"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-2">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border-2 border-[#d4bc98] bg-[#faf4e8] p-1">
-              <img
-                src={getSpritePublicPath(mainSpriteKey)}
-                alt={loreName}
-                className="pixelated h-14 w-14 object-contain"
-              />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span
-                  className={`rounded-full border px-2 py-0.5 text-[9px] font-bold ${archMeta.accentClass}`}
-                >
-                  {archMeta.shortLabel}
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className={`rounded-full border px-2 py-0.5 text-[9px] font-bold ${archMeta.accentClass}`}
+              >
+                {archMeta.shortLabel}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9px] font-extrabold ${
+                  isMonument
+                    ? 'border-amber-500 bg-amber-100 text-amber-950'
+                    : 'border-amber-300 bg-amber-50 text-amber-900'
+                }`}
+              >
+                <Sparkles className="h-2.5 w-2.5" />
+                Stage {currentStage}/10
+              </span>
+              {typeof gridX === 'number' && typeof gridY === 'number' && (
+                <span className="inline-flex items-center gap-0.5 rounded-full border border-[#d6c2a5] bg-[#f7efe0] px-2 py-0.5 text-[9px] font-bold text-[#5c3e26]">
+                  <MapPin className="h-2.5 w-2.5" />({gridX}, {gridY})
                 </span>
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9px] font-extrabold ${
-                    isMonument
-                      ? 'border-amber-500 bg-amber-100 text-amber-950'
-                      : 'border-amber-300 bg-amber-50 text-amber-900'
-                  }`}
-                >
-                  <Sparkles className="h-2.5 w-2.5" />
-                  Stage {currentStage}/10
-                </span>
-                {typeof gridX === 'number' && typeof gridY === 'number' && (
-                  <span className="inline-flex items-center gap-0.5 rounded-full border border-[#d6c2a5] bg-[#f7efe0] px-2 py-0.5 text-[9px] font-bold text-[#5c3e26]">
-                    <MapPin className="h-2.5 w-2.5" />({gridX}, {gridY})
-                  </span>
-                )}
-              </div>
-              <h2 className="mt-1 truncate text-base font-extrabold text-[#231b2e]">
-                {loreName}
-              </h2>
-              <p className="text-xs font-medium text-[#6e523a]">{habitText}</p>
+              )}
             </div>
+            <h2 className="mt-1 truncate text-base font-extrabold text-[#231b2e]">
+              {loreName}
+            </h2>
+            <p className="text-xs font-medium text-[#6e523a]">{habitText}</p>
           </div>
 
           <button
@@ -159,6 +188,122 @@ export default function BuildingInspector({
           >
             <X className="h-4 w-4" />
           </button>
+        </div>
+
+        {/* LARGE STAGE SHOWCASE BOX (~160x160px!) */}
+        <div
+          id="inspector-stage-showcase"
+          className={`relative mt-3 overflow-hidden rounded-2xl border-2 p-3 text-center transition ${
+            previewStage >= 10
+              ? 'border-amber-500 bg-gradient-to-b from-[#fff3bf] via-[#fffaf0] to-[#dff0cf]'
+              : previewStage >= 7
+                ? 'border-amber-400 bg-gradient-to-b from-[#fef3c7] via-[#f7f4e4] to-[#cfe8b8]'
+                : 'border-[#d4bc98] bg-gradient-to-b from-[#c8ecf2] via-[#e9f5df] to-[#b5db94]'
+          }`}
+        >
+          {/* Top pill inside showcase */}
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span
+              id="showcase-status-badge"
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${
+                previewInfo.isLocked
+                  ? 'border-indigo-300 bg-indigo-50/95 text-indigo-900'
+                  : previewInfo.isCurrent
+                    ? 'border-amber-500 bg-amber-100 text-amber-950'
+                    : 'border-emerald-400 bg-emerald-50 text-emerald-950'
+              }`}
+            >
+              {previewInfo.isLocked ? (
+                <>
+                  <Lock className="h-3 w-3" />
+                  Preview Target · Buka di{' '}
+                  {frequencyType === 'daily'
+                    ? `Hari ke-${previewInfo.reqDay}`
+                    : `Sesi ${previewInfo.reqPoints}`}
+                </>
+              ) : previewInfo.isCurrent ? (
+                <>
+                  <Sparkles className="h-3 w-3 text-amber-600" />
+                  Wujud Aktif · Stage {previewStage}/10
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                  Tercapai · Stage {previewStage}/10
+                </>
+              )}
+            </span>
+
+            {previewStage !== currentStage && (
+              <button
+                type="button"
+                onClick={() => setPreviewStage(currentStage)}
+                className="inline-flex items-center gap-1 rounded-full border border-[#d4bc98] bg-[#fffdf8]/90 px-2 py-0.5 text-[9px] font-bold text-[#5c3e26] hover:bg-[#fffaf0]"
+              >
+                <RotateCcw className="h-2.5 w-2.5" />
+                Stage Aktif
+              </button>
+            )}
+          </div>
+
+          {/* 160x160 Crisp Pixel Art Showcase + Prev/Next Controls */}
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              id="showcase-prev-btn"
+              disabled={previewStage <= 1}
+              onClick={() => setPreviewStage((s) => Math.max(1, s - 1))}
+              aria-label="Preview stage sebelumnya"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#231b2e]/30 bg-[#fffdf8]/90 text-[#231b2e] shadow-sm hover:bg-amber-50 disabled:opacity-35"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+
+            <div className="relative flex h-40 w-40 items-center justify-center sm:h-44 sm:w-44">
+              {previewStage >= 7 && (
+                <div
+                  className="pointer-events-none absolute inset-1 rounded-full opacity-75 blur-md"
+                  style={{
+                    background:
+                      previewStage === 10
+                        ? 'radial-gradient(circle, rgba(255,232,125,0.9) 0%, rgba(255,190,85,0) 72%)'
+                        : 'radial-gradient(circle, rgba(255,224,102,0.55) 0%, rgba(255,190,85,0) 70%)',
+                  }}
+                />
+              )}
+              <img
+                id="showcase-main-img"
+                src={getSpritePublicPath(previewSpriteKey)}
+                alt={`${loreName} Stage ${previewStage}`}
+                className="pixelated relative z-10 h-40 w-40 object-contain drop-shadow-[0_6px_8px_rgba(35,27,46,0.28)]"
+              />
+            </div>
+
+            <button
+              type="button"
+              id="showcase-next-btn"
+              disabled={previewStage >= 10}
+              onClick={() => setPreviewStage((s) => Math.min(10, s + 1))}
+              aria-label="Preview stage berikutnya"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#231b2e]/30 bg-[#fffdf8]/90 text-[#231b2e] shadow-sm hover:bg-amber-50 disabled:opacity-35"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+
+          <p
+            id="showcase-desc"
+            className="mt-1.5 rounded-xl border border-[#231b2e]/10 bg-[#fffdf8]/90 px-3 py-1.5 text-[11px] font-semibold leading-snug text-[#332318]"
+          >
+            {previewDesc}
+          </p>
+          <p className="mt-1 text-[10px] font-medium text-[#5c3e26]">
+            {previewStage === 10
+              ? `Target akhir: 100% (${targetPts} ${unitLabel}) · Monumen Abadi bersinar emas`
+              : previewInfo.reqPoints === 0
+                ? 'Wujud awal saat bangunan baru didirikan'
+                : `Terbuka mulai ${previewInfo.reqPoints} ${unitLabel} (${frequencyType === 'daily' ? `estimasi Hari ke-${previewInfo.reqDay}` : 'akumulasi sesi'})`}
+          </p>
         </div>
 
         {/* Meta & Progress */}
@@ -184,7 +329,7 @@ export default function BuildingInspector({
           <p className="mt-1.5 text-[10px] font-medium text-[#6e523a]">
             {isMonument
               ? `Tuntas pada ${formatShortIndonesianDate(target.monument.completed_date)}. Achievement tetap abadi meski di-Bulldoze.`
-              : `Dimulai ${formatShortIndonesianDate(getCampaignStartDate(target.campaign, timezone))} · Ketuk tombol di bawah untuk mengatur tata kota.`}
+              : `Dimulai ${formatShortIndonesianDate(getCampaignStartDate(target.campaign, timezone))} · Klik tahap mana saja di bawah untuk melihat preview besar.`}
           </p>
         </div>
 
@@ -248,29 +393,22 @@ export default function BuildingInspector({
           )}
         </div>
 
-        {/* 10-Stage Evolution Step-by-Step Preview */}
+        {/* Clickable 10-Stage Evolution Step-by-Step List */}
         <div className="mt-4">
           <div className="mb-2 flex items-center justify-between">
             <h3 className="text-xs font-extrabold text-[#231b2e]">
               Evolusi Bangunan (Stage 1 - 10)
             </h3>
             <span className="text-[10px] font-semibold text-[#7c5f43]">
-              Preview tiap 10% progres
+              Klik stage untuk preview besar
             </span>
           </div>
 
-          <ol className="space-y-1.5">
+          <div className="space-y-1.5">
             {stages.map((desc, idx) => {
               const stageNum = idx + 1;
-              const isCompleted = isMonument || stageNum < currentStage;
-              const isCurrent = !isMonument && stageNum === currentStage;
-              const isLocked = !isMonument && stageNum > currentStage;
-              const reqPoints =
-                stageNum === 1
-                  ? 0
-                  : stageNum === 10
-                    ? targetPts
-                    : Math.floor(((stageNum - 1) / 10) * targetPts) + 1;
+              const info = calcStageInfo(stageNum);
+              const isSelected = previewStage === stageNum;
               const tierKey = getSpriteKeyForStage(
                 archetype,
                 `${loreName} ${habitText}`,
@@ -278,24 +416,35 @@ export default function BuildingInspector({
               );
 
               return (
-                <li
+                <button
                   key={stageNum}
-                  className={`flex items-center gap-2.5 rounded-xl border p-2 transition ${
-                    stageNum === 10
-                      ? isMonument
-                        ? 'border-amber-500 bg-gradient-to-r from-amber-100 to-amber-50'
-                        : 'border-amber-300 bg-amber-50/60'
-                      : isCurrent
-                        ? 'border-amber-500 bg-[#fffaf0] ring-1 ring-amber-400/60'
-                        : isCompleted
-                          ? 'border-emerald-200 bg-emerald-50/60'
-                          : 'border-[#e3d3bc] bg-[#f7efe0]/60'
+                  type="button"
+                  id={`inspector-stage-${stageNum}`}
+                  onClick={() => {
+                    setPreviewStage(stageNum);
+                    const modal = document.getElementById('building-inspector-modal');
+                    if (modal && modal.scrollTop > 120) {
+                      modal.scrollTo({ top: 0, behavior: 'smooth' });
+                    }
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-xl border p-2 text-left transition ${
+                    isSelected
+                      ? 'border-2 border-[#231b2e] bg-amber-100/90 shadow-sm'
+                      : stageNum === 10
+                        ? info.isCompleted
+                          ? 'border-amber-500 bg-gradient-to-r from-amber-100 to-amber-50 hover:bg-amber-100'
+                          : 'border-amber-300 bg-amber-50/70 hover:bg-amber-100/60'
+                        : info.isCurrent
+                          ? 'border-amber-500 bg-[#fffaf0] hover:bg-amber-50'
+                          : info.isCompleted
+                            ? 'border-emerald-200 bg-emerald-50/60 hover:bg-emerald-50'
+                            : 'border-[#e3d3bc] bg-[#f7efe0]/70 hover:border-indigo-300 hover:bg-indigo-50/50'
                   }`}
                 >
                   <div
                     className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border bg-[#fffdf8] p-0.5 ${
-                      isLocked
-                        ? 'border-[#d6c2a5] grayscale opacity-65'
+                      info.isLocked && !isSelected
+                        ? 'border-[#d6c2a5] opacity-85'
                         : stageNum === 10
                           ? 'border-amber-400'
                           : 'border-[#d4bc98]'
@@ -314,31 +463,38 @@ export default function BuildingInspector({
                         className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold ${
                           stageNum === 10
                             ? 'bg-amber-300 text-amber-950'
-                            : isCurrent
+                            : info.isCurrent
                               ? 'bg-amber-500 text-white'
-                              : isCompleted
+                              : info.isCompleted
                                 ? 'bg-emerald-200 text-emerald-950'
                                 : 'bg-[#e5d5bc] text-[#6e523a]'
                         }`}
                       >
                         Stage {stageNum}
                       </span>
-                      {isCurrent && (
+                      {info.isCurrent && (
                         <span className="text-[9px] font-bold text-amber-800">
-                          Aktif Sekarang
+                          Aktif
                         </span>
                       )}
-                      {isLocked && (
-                        <span className="text-[9px] font-semibold text-[#7c6148]">
+                      {info.isLocked && (
+                        <span className="text-[9px] font-semibold text-indigo-800">
                           {stageNum === 10
-                            ? `100% · ${targetPts} ${unitLabel}`
-                            : `Mulai ${reqPoints} ${unitLabel}`}
+                            ? `Target 100%`
+                            : frequencyType === 'daily'
+                              ? `Hari ke-${info.reqDay}`
+                              : `Sesi ${info.reqPoints}`}
+                        </span>
+                      )}
+                      {isSelected && (
+                        <span className="rounded bg-[#231b2e] px-1.5 py-0.5 text-[8px] font-bold text-[#fff1b8]">
+                          Ditampilkan
                         </span>
                       )}
                     </div>
                     <p
                       className={`mt-0.5 text-[11px] leading-snug ${
-                        isLocked ? 'text-[#7c6148]' : 'text-[#332318]'
+                        info.isLocked && !isSelected ? 'text-[#6e523a]' : 'text-[#231b2e]'
                       }`}
                     >
                       {desc}
@@ -346,18 +502,18 @@ export default function BuildingInspector({
                   </div>
 
                   <div className="shrink-0">
-                    {isCompleted ? (
+                    {info.isCompleted ? (
                       <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                    ) : isCurrent ? (
+                    ) : info.isCurrent ? (
                       <Sparkles className="h-4 w-4 text-amber-500" />
                     ) : (
-                      <Lock className="h-3.5 w-3.5 text-[#a08568]" />
+                      <Lock className="h-3.5 w-3.5 text-indigo-400" />
                     )}
                   </div>
-                </li>
+                </button>
               );
             })}
-          </ol>
+          </div>
         </div>
       </div>
     </div>
