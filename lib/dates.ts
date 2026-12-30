@@ -1,4 +1,53 @@
-import type { Campaign, DayPhase, Monument } from './types';
+import {
+  MONUMENT_SLOTS,
+  type Campaign,
+  type DailyLog,
+  type DayPhase,
+  type FrequencyType,
+  type LogStatus,
+  type Monument,
+  type MonumentSlotId,
+} from './types';
+
+const ID_WEEKDAYS = [
+  'Minggu',
+  'Senin',
+  'Selasa',
+  'Rabu',
+  'Kamis',
+  'Jumat',
+  'Sabtu',
+] as const;
+
+const ID_MONTHS_SHORT = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'Mei',
+  'Jun',
+  'Jul',
+  'Agu',
+  'Sep',
+  'Okt',
+  'Nov',
+  'Des',
+] as const;
+
+const ID_MONTHS_LONG = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+] as const;
 
 export function getLocalDateString(
   timezone = 'Asia/Jakarta',
@@ -67,7 +116,7 @@ export function getPhaseLabel(phase: DayPhase): string {
 
 function parseIsoDate(dateStr: string): Date {
   const [y, m, d] = dateStr.slice(0, 10).split('-').map(Number);
-  return new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+  return new Date(Date.UTC(y || 2026, (m || 1) - 1, d || 1));
 }
 
 function formatUtcDate(date: Date): string {
@@ -81,6 +130,12 @@ export function addDays(dateStr: string, delta: number): string {
   const dt = parseIsoDate(dateStr);
   dt.setUTCDate(dt.getUTCDate() + delta);
   return formatUtcDate(dt);
+}
+
+export function daysBetween(startDate: string, endDate: string): number {
+  const start = parseIsoDate(startDate).getTime();
+  const end = parseIsoDate(endDate).getTime();
+  return Math.round((end - start) / 86_400_000);
 }
 
 export function enumerateDatesRange(
@@ -109,17 +164,231 @@ export function getWeekStartDate(dateStr: string): string {
 }
 
 export function formatIndonesianDate(dateStr: string): string {
-  try {
-    const dt = parseIsoDate(dateStr);
-    return new Intl.DateTimeFormat('id-ID', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      timeZone: 'UTC',
-    }).format(dt);
-  } catch {
-    return dateStr;
+  if (!dateStr) return '-';
+  const dt = parseIsoDate(dateStr);
+  const d = dt.getUTCDate();
+  const m = ID_MONTHS_LONG[dt.getUTCMonth()] ?? 'Januari';
+  const y = dt.getUTCFullYear();
+  return `${d} ${m} ${y}`;
+}
+
+export function formatShortIndonesianDate(dateStr: string): string {
+  if (!dateStr) return '-';
+  const dt = parseIsoDate(dateStr);
+  const d = dt.getUTCDate();
+  const m = ID_MONTHS_SHORT[dt.getUTCMonth()] ?? 'Jan';
+  const y = dt.getUTCFullYear();
+  return `${d} ${m} ${y}`;
+}
+
+export function formatIndonesianHeaderDate(dateStr: string): string {
+  if (!dateStr) return '-';
+  const dt = parseIsoDate(dateStr);
+  const weekday = ID_WEEKDAYS[dt.getUTCDay()] ?? 'Senin';
+  const d = dt.getUTCDate();
+  const m = ID_MONTHS_SHORT[dt.getUTCMonth()] ?? 'Jan';
+  const y = dt.getUTCFullYear();
+  return `${weekday}, ${d} ${m} ${y}`;
+}
+
+export function getCampaignStartDate(
+  campaign: Pick<Campaign, 'started_at' | 'created_at'>,
+  timezone = 'Asia/Jakarta'
+): string {
+  if (campaign.started_at && /^\d{4}-\d{2}-\d{2}/.test(campaign.started_at)) {
+    return campaign.started_at.slice(0, 10);
   }
+  if (campaign.created_at) {
+    return getLocalDateString(timezone, new Date(campaign.created_at));
+  }
+  return getLocalDateString(timezone);
+}
+
+export function getRunningDayNumber(startDate: string, today: string): number {
+  return Math.max(1, daysBetween(startDate, today) + 1);
+}
+
+export function computeVisualStage(
+  progressPoints: number,
+  targetPoints: number
+): number {
+  if (targetPoints <= 0 || progressPoints <= 0) return 1;
+  return Math.min(10, Math.max(1, Math.ceil((progressPoints / targetPoints) * 10)));
+}
+
+export function computeEstimatedEndDate(
+  campaign: Pick<
+    Campaign,
+    'started_at' | 'created_at' | 'target_days' | 'frequency_type' | 'interval_days' | 'weekly_target'
+  >,
+  timezone = 'Asia/Jakarta'
+): string {
+  const startDate = getCampaignStartDate(campaign, timezone);
+  const target = Math.max(1, campaign.target_days);
+  const freq = campaign.frequency_type || 'daily';
+
+  if (freq === 'every_n_days') {
+    const interval = Math.max(1, campaign.interval_days || 1);
+    return addDays(startDate, Math.max(0, (target - 1) * interval));
+  }
+  if (freq === 'weekly') {
+    const weeklyTarget = Math.max(1, campaign.weekly_target || 1);
+    const weeks = Math.ceil(target / weeklyTarget);
+    return addDays(startDate, weeks * 7 - 1);
+  }
+  return addDays(startDate, Math.max(0, target - 1));
+}
+
+export function getCampaignCycleWindow(
+  campaign: Pick<
+    Campaign,
+    'started_at' | 'created_at' | 'frequency_type' | 'interval_days' | 'weekly_target'
+  >,
+  today: string,
+  timezone = 'Asia/Jakarta'
+): { cycleStart: string; cycleEnd: string; nextDueDate: string } {
+  const freq = campaign.frequency_type || 'daily';
+  if (freq === 'every_n_days') {
+    const startDate = getCampaignStartDate(campaign, timezone);
+    const interval = Math.max(1, campaign.interval_days || 1);
+    const elapsed = Math.max(0, daysBetween(startDate, today));
+    const cycleIdx = Math.floor(elapsed / interval);
+    const cycleStart = addDays(startDate, cycleIdx * interval);
+    const cycleEnd = addDays(cycleStart, interval - 1);
+    return {
+      cycleStart,
+      cycleEnd,
+      nextDueDate: addDays(cycleEnd, 1),
+    };
+  }
+  if (freq === 'weekly') {
+    const cycleStart = getWeekStartDate(today);
+    const cycleEnd = addDays(cycleStart, 6);
+    return {
+      cycleStart,
+      cycleEnd,
+      nextDueDate: addDays(cycleStart, 7),
+    };
+  }
+  return {
+    cycleStart: today,
+    cycleEnd: today,
+    nextDueDate: addDays(today, 1),
+  };
+}
+
+export function hydrateCampaignState(
+  campaign: Campaign,
+  campaignLogs: DailyLog[],
+  today: string,
+  timezone = 'Asia/Jakarta'
+): Campaign {
+  const startedAt = getCampaignStartDate(campaign, timezone);
+  const frequencyType: FrequencyType =
+    campaign.frequency_type === 'every_n_days' || campaign.frequency_type === 'weekly'
+      ? campaign.frequency_type
+      : 'daily';
+  const intervalDays = Math.max(1, Number(campaign.interval_days) || 1);
+  const weeklyTarget = Math.min(7, Math.max(1, Number(campaign.weekly_target) || 1));
+
+  const normalized: Campaign = {
+    ...campaign,
+    started_at: startedAt,
+    frequency_type: frequencyType,
+    interval_days: intervalDays,
+    weekly_target: weeklyTarget,
+    evolution_stages: Array.isArray(campaign.evolution_stages)
+      ? campaign.evolution_stages
+      : [],
+  };
+
+  const { cycleStart, cycleEnd, nextDueDate } = getCampaignCycleWindow(
+    normalized,
+    today,
+    timezone
+  );
+
+  const relevantLogs = campaignLogs.filter((l) => l.campaign_id === campaign.id);
+  const todayLog = relevantLogs.find((l) => l.log_date.slice(0, 10) === today);
+  const todayStatus: LogStatus | null = todayLog?.status ?? null;
+
+  const cycleLogs = relevantLogs.filter((l) => {
+    const d = l.log_date.slice(0, 10);
+    return d >= cycleStart && d <= cycleEnd;
+  });
+  const cycleDoneCount = cycleLogs.filter((l) => l.status === 'done').length;
+
+  let cycleCompleted = false;
+  if (frequencyType === 'daily') {
+    cycleCompleted = todayStatus !== null;
+  } else if (frequencyType === 'every_n_days') {
+    cycleCompleted = cycleDoneCount >= 1 || todayStatus !== null;
+  } else {
+    cycleCompleted = cycleDoneCount >= weeklyTarget || todayStatus !== null;
+  }
+
+  let lastLogDate: string | null = null;
+  for (const log of relevantLogs) {
+    const d = log.log_date.slice(0, 10);
+    if (!lastLogDate || d > lastLogDate) {
+      lastLogDate = d;
+    }
+  }
+
+  return {
+    ...normalized,
+    today_status: todayStatus,
+    cycle_completed: cycleCompleted,
+    cycle_done_count: cycleDoneCount,
+    cycle_start_date: cycleStart,
+    cycle_end_date: cycleEnd,
+    next_due_date: nextDueDate,
+    visual_stage: computeVisualStage(campaign.progress_days, campaign.target_days),
+    last_log_date: lastLogDate,
+  };
+}
+
+export function getFrequencyBadgeLabel(
+  campaign: Pick<Campaign, 'frequency_type' | 'interval_days' | 'weekly_target'>
+): string {
+  if (campaign.frequency_type === 'every_n_days') {
+    return `Tiap ${Math.max(1, campaign.interval_days)} Hari`;
+  }
+  if (campaign.frequency_type === 'weekly') {
+    return `${Math.max(1, campaign.weekly_target)}x / Minggu`;
+  }
+  return 'Harian';
+}
+
+export function getProgressUnitLabel(frequencyType: FrequencyType): string {
+  return frequencyType === 'daily' ? 'hari' : 'sesi';
+}
+
+export function allocateMonumentSlot(
+  existingMonuments: Monument[],
+  preferredSlot?: string | null,
+  excludeMonumentId?: string
+): MonumentSlotId | null {
+  const occupied = new Set<string>();
+  for (const m of existingMonuments) {
+    if (excludeMonumentId && m.id === excludeMonumentId) continue;
+    if (m.is_visible_on_map && m.slot_id) {
+      occupied.add(m.slot_id);
+    }
+  }
+
+  if (
+    preferredSlot &&
+    (MONUMENT_SLOTS as readonly string[]).includes(preferredSlot) &&
+    !occupied.has(preferredSlot)
+  ) {
+    return preferredSlot as MonumentSlotId;
+  }
+
+  for (const slot of MONUMENT_SLOTS) {
+    if (!occupied.has(slot)) return slot;
+  }
+  return null;
 }
 
 export function computeCastleLevel(

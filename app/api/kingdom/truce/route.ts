@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server';
-import { getLocalDateString, getLocalMonthString } from '@/lib/dates';
+import {
+  addDays,
+  getLocalDateString,
+  getLocalMonthString,
+  hydrateCampaignState,
+} from '@/lib/dates';
 import { createClient } from '@/lib/supabase/server';
 import type { Campaign, DailyLog, Kingdom } from '@/lib/types';
 
@@ -120,7 +125,8 @@ export async function POST() {
       );
     }
 
-    const [freshCampsRes, freshLogsRes] = await Promise.all([
+    const thirtyFiveDaysAgo = addDays(today, -35);
+    const [freshCampsRes, cycleLogsRes] = await Promise.all([
       supabase
         .from('campaigns')
         .select('*')
@@ -131,13 +137,25 @@ export async function POST() {
         .from('daily_logs')
         .select('*')
         .eq('user_id', user.id)
-        .eq('log_date', today),
+        .gte('log_date', thirtyFiveDaysAgo)
+        .lte('log_date', today),
     ]);
+
+    const cycleLogs = (cycleLogsRes.data ?? []) as DailyLog[];
+    const todayLogs = cycleLogs.filter((l) => l.log_date.slice(0, 10) === today);
+    const freshCampaigns = ((freshCampsRes.data ?? []) as Campaign[]).map((c) =>
+      hydrateCampaignState(
+        c,
+        cycleLogs.filter((l) => l.campaign_id === c.id),
+        today,
+        timezone
+      )
+    );
 
     return NextResponse.json({
       kingdom: updatedKingdom as Kingdom,
-      campaigns: (freshCampsRes.data ?? []) as Campaign[],
-      todayLogs: (freshLogsRes.data ?? []) as DailyLog[],
+      campaigns: freshCampaigns,
+      todayLogs,
     });
   } catch (err) {
     console.error('POST /api/kingdom/truce failed:', err);

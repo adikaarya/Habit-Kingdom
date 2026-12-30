@@ -1,5 +1,18 @@
-import { computeCastleLevel, getLocalDateString, getLocalMonthString } from './dates';
-import type { Campaign, DialoguePool, KingdomStateResponse } from './types';
+import {
+  addDays,
+  computeCastleLevel,
+  getLocalDateString,
+  getLocalMonthString,
+  hydrateCampaignState,
+} from './dates';
+import { buildDefaultEvolutionStages } from './fallback-interpret';
+import type {
+  Campaign,
+  DialoguePool,
+  FrequencyType,
+  KingdomStateResponse,
+  Monument,
+} from './types';
 
 export interface StarterCampaignTemplate {
   habit_text: string;
@@ -10,8 +23,13 @@ export interface StarterCampaignTemplate {
   lore_desc: string;
   visual_change_done: string;
   visual_change_miss: string;
-  target_days: 30 | 60 | 90;
+  target_days: number;
   progress_days: number;
+  frequency_type: FrequencyType;
+  interval_days: number;
+  weekly_target: number;
+  days_ago_started: number;
+  evolution_stages: string[];
   dialogue_pool: DialoguePool;
 }
 
@@ -21,27 +39,35 @@ export const STARTER_CAMPAIGNS: StarterCampaignTemplate[] = [
     counter_bad_habit: 'Begadang',
     archetype: 'threat',
     lead_advisor: 'commander',
-    lore_name: 'Hantu Begadang Gerbang Selatan',
+    lore_name: 'Wabah Sleepwalker Gerbang',
     lore_desc:
       'Sosok ungu dari rawa malam selalu menguji gerbang selatan saat Baginda terjaga terlalu larut. Tidur lebih awal melemahkan mereka sampai lenyap.',
     visual_change_done:
-      'Cahaya obor gerbang selatan menyala terang dan Hantu Begadang mundur menjauh.',
+      'Cahaya obor gerbang selatan menyala terang dan Sleepwalker mundur menjauh.',
     visual_change_miss:
-      'Hantu Begadang merayap lebih dekat ke gerbang sementara warga terlihat mengantuk.',
+      'Sleepwalker merayap lebih dekat ke gerbang sementara warga terlihat mengantuk.',
     target_days: 30,
     progress_days: 6,
+    frequency_type: 'daily',
+    interval_days: 1,
+    weekly_target: 1,
+    days_ago_started: 18,
+    evolution_stages: buildDefaultEvolutionStages(
+      'threat',
+      'Wabah Sleepwalker Gerbang'
+    ),
     dialogue_pool: {
       commander: {
         done: [
           'Mantap, Baginda! Gerbang selatan kembali kokoh dan pasukan tidur nyenyak malam ini.',
-          'Istirahat tepat waktu membuat tenaga besok berlipat ganda. Hantu Begadang langsung kocar-kacir.',
+          'Istirahat tepat waktu membuat tenaga besok berlipat ganda. Sleepwalker langsung kocar-kacir.',
         ],
         miss: [
-          'Semalam penjaga agak goyah, Baginda. Tidak apa, hanya mundur satu langkah dan malam ini kita rebut kembali.',
+          'Semalam penjaga agak goyah, Baginda. Tidak apa, hanya mundur satu poin dan malam ini kita rebut kembali.',
           'Tubuh yang lelah mudah tersandung, tapi Baginda belum kalah. Mari rapatkan barisan lebih awal malam ini.',
         ],
         monument:
-          'Luar biasa! Gerbang selatan kini bersih dari Hantu Begadang dan prasasti emas berdiri megah di pelataran.',
+          'Luar biasa! Gerbang selatan kini bersih dari Sleepwalker dan prasasti emas berdiri megah di pelataran.',
       },
       vizier: {
         done: [
@@ -88,13 +114,21 @@ export const STARTER_CAMPAIGNS: StarterCampaignTemplate[] = [
     lead_advisor: 'scientist',
     lore_name: 'Menara Cendekia Nusantara',
     lore_desc:
-      'Setiap halaman yang selesai dibaca menambah satu susunan batu bata di menara barat. Pengetahuan membuat kerajaan selalu selangkah di depan.',
+      'Setiap halaman yang selesai dibaca menambah satu susunan batu bata di menara timur. Pengetahuan membuat kerajaan selalu selangkah di depan.',
     visual_change_done:
       'Lentera biru hangat menyala di jendela Menara Cendekia dan bata baru tersusun rapi.',
     visual_change_miss:
       'Menara Cendekia tampak sunyi sebentar dan catatan bintang tertunda satu malam.',
     target_days: 30,
     progress_days: 9,
+    frequency_type: 'daily',
+    interval_days: 1,
+    weekly_target: 1,
+    days_ago_started: 14,
+    evolution_stages: buildDefaultEvolutionStages(
+      'tower',
+      'Menara Cendekia Nusantara'
+    ),
     dialogue_pool: {
       scientist: {
         done: [
@@ -103,7 +137,7 @@ export const STARTER_CAMPAIGNS: StarterCampaignTemplate[] = [
         ],
         miss: [
           'Tidak masalah jika hari ini sibuk. Besok cukup buka buku dan baca satu paragraf untuk menyalakan kembali ritmenya.',
-          'Progres hanya turun satu hari, fondasi menara tetap berdiri tegak menunggu Baginda kembali.',
+          'Progres hanya turun satu poin, fondasi menara tetap berdiri tegak menunggu Baginda kembali.',
         ],
         monument:
           'Menara Cendekia telah mencapai puncaknya! Monumen ini merayakan rasa ingin tahu yang tak pernah padam.',
@@ -123,14 +157,14 @@ export const STARTER_CAMPAIGNS: StarterCampaignTemplate[] = [
       commander: {
         done: [
           'Strategi tajam lahir dari kepala yang tenang. Bacaan hari ini menajamkan keputusan Baginda.',
-          'Warga di bukit barat bahkan ikut bangga melihat menara semakin tinggi.',
+          'Warga di bukit timur bahkan ikut bangga melihat menara semakin tinggi.',
         ],
         miss: [
           'Istirahat sejenak boleh, Baginda. Besok kita sambung lagi penjagaan di Menara Cendekia.',
           'Hanya mundur satu anak tangga, tidak mengulang dari dasar. Tetap semangat!',
         ],
         monument:
-          'Menara barat kini menjulang setinggi awan. Tak ada lagi kebingungan yang mudah mengguncang benteng kita.',
+          'Menara timur kini menjulang setinggi awan. Tak ada lagi kebingungan yang mudah mengguncang benteng kita.',
       },
       ustad: {
         done: [
@@ -147,19 +181,27 @@ export const STARTER_CAMPAIGNS: StarterCampaignTemplate[] = [
     },
   },
   {
-    habit_text: 'Dzikir & refleksi tenang 10 menit pagi',
+    habit_text: 'Dzikir & refleksi tenang 10 menit',
     counter_bad_habit: 'Tergesa-gesa di pagi hari',
     archetype: 'garden',
     lead_advisor: 'ustad',
     lore_name: 'Taman Surau Embun Pagi',
     lore_desc:
-      'Sepuluh menit hening sebelum memulai kesibukan membuat bunga melati dan pepohonan di sekitar surau timur tumbuh makin rimbun.',
+      'Sepuluh menit hening sebelum memulai kesibukan membuat bunga melati dan pepohonan di sekitar surau barat tumbuh makin rimbun.',
     visual_change_done:
       'Bunga baru bermekaran di Taman Surau dan cahaya pagi menyinari atap joglo dengan lembut.',
     visual_change_miss:
       'Taman Surau tetap teduh, hanya embun pagi sempat berlalu sebelum disapa.',
     target_days: 60,
-    progress_days: 12,
+    progress_days: 18,
+    frequency_type: 'daily',
+    interval_days: 1,
+    weekly_target: 1,
+    days_ago_started: 22,
+    evolution_stages: buildDefaultEvolutionStages(
+      'garden',
+      'Taman Surau Embun Pagi'
+    ),
     dialogue_pool: {
       ustad: {
         done: [
@@ -168,7 +210,7 @@ export const STARTER_CAMPAIGNS: StarterCampaignTemplate[] = [
         ],
         miss: [
           'Pagi yang padat memang kerap terjadi. Besok cukup mulai dengan tiga tarikan napas tenang dan syukur.',
-          'Tidak perlu cemas karena kehilangan satu hari. Pintu ketenangan selalu terbuka setiap fajar tiba.',
+          'Tidak perlu cemas karena kehilangan satu poin. Pintu ketenangan selalu terbuka setiap fajar tiba.',
         ],
         monument:
           'Enam puluh fajar yang teduh kini abadi sebagai monumen di pelataran. Semoga berkahnya tak pernah putus.',
@@ -192,7 +234,7 @@ export const STARTER_CAMPAIGNS: StarterCampaignTemplate[] = [
         ],
         miss: [
           'Satu pagi terlewat tidak meruntuhkan taman ini. Besok kita siaga kembali sejak matahari terbit.',
-          'Tetap tegak, Baginda. Pengurangan satu hari jauh dari kekalahan.',
+          'Tetap tegak, Baginda. Pengurangan satu poin jauh dari kekalahan.',
         ],
         monument:
           'Benteng fisik dan batin Baginda kini menyatu kuat. Monumen emas ini pantas dikenang sepanjang masa.',
@@ -213,13 +255,90 @@ export const STARTER_CAMPAIGNS: StarterCampaignTemplate[] = [
   },
 ];
 
+export const DEMO_EXTRA_CAMPAIGNS: StarterCampaignTemplate[] = [
+  {
+    habit_text: 'Latihan fisik / lari 30 menit',
+    counter_bad_habit: 'Malas bergerak',
+    archetype: 'guild',
+    lead_advisor: 'commander',
+    lore_name: 'Balai Ksatria Nusantara',
+    lore_desc:
+      'Tiga sesi latihan setiap minggu memperkuat barisan ksatria di sisi utara alun-alun tanpa menekan hari pemulihan tubuh.',
+    visual_change_done:
+      'Panji merah emas Balai Ksatria berkibar gagah dan warga ikut bersemangat di alun-alun.',
+    visual_change_miss:
+      'Balai Ksatria agak sepi pekan ini dan pasukan menunggu jadwal berikutnya.',
+    target_days: 12,
+    progress_days: 5,
+    frequency_type: 'weekly',
+    interval_days: 1,
+    weekly_target: 3,
+    days_ago_started: 12,
+    evolution_stages: buildDefaultEvolutionStages(
+      'guild',
+      'Balai Ksatria Nusantara'
+    ),
+    dialogue_pool: {
+      commander: {
+        done: [
+          'Mantap, Baginda! Satu sesi latihan tercatat dan otot pasukan semakin terlatih.',
+          'Tubuh yang tangguh menjaga semangat kerajaan sepanjang pekan.',
+        ],
+        miss: [
+          'Target mingguan belum penuh pekan lalu, namun tidak apa. Hanya mundur satu sesi saja.',
+          'Atur ulang jadwal latihan pekan ini agar pemulihan dan tenaga tetap seimbang.',
+        ],
+        monument:
+          'Dua belas sesi latihan tuntas! Balai Ksatria kini berdiri sebagai Monumen Abadi.',
+      },
+      vizier: {
+        done: [
+          'Ritme tiga kali sepekan menjaga disiplin tanpa memicu kelelahan.',
+          'Energi segar dari latihan terpancar di seluruh alun-alun pasar.',
+        ],
+        miss: [
+          'Jangan terburu-buru mengejar semua sekaligus. Fokus saja pada sesi paling ringan berikutnya.',
+          'Langkah yang realistis jauh lebih bertahan lama daripada jadwal yang memaksa.',
+        ],
+        monument:
+          'Keseimbangan latihan dan istirahat kini menjadi teladan bagi seluruh negeri.',
+      },
+      ustad: {
+        done: [
+          'Menjaga amanah tubuh dengan olahraga ringan adalah bentuk syukur atas nikmat kesehatan.',
+          'Semoga setiap langkah lari membawa kebugaran dan kejernihan pikiran.',
+        ],
+        miss: [
+          'Rehatlah saat memang perlu, lalu niatkan kembali sesi berikutnya dengan hati lapang.',
+          'Setiap usaha menjaga raga tetap bernilai kebaikan saat diniatkan dengan tulus.',
+        ],
+        monument:
+          'Alhamdulillah, kebiasaan menjaga stamina ini telah menjadi bagian hidup Baginda.',
+      },
+      scientist: {
+        done: [
+          'Latihan aerobik mingguan merangsang fokus dan kestabilan suasana hati sepanjang hari.',
+          'Satu sesi lagi selesai, memperkuat kebiasaan berbasis kuota mingguan Baginda.',
+        ],
+        miss: [
+          'Variansi mingguan itu wajar. Siapkan sepatu olahraga di dekat pintu untuk sesi berikutnya.',
+          'Sistem kuota Senin sampai Minggu melindungi konsistensi jangka panjang.',
+        ],
+        monument:
+          'Dua belas sesi telah selesai, membangun fondasi kebugaran yang terukur dan lestari.',
+      },
+    },
+  },
+];
+
 export function createDemoState(timezone = 'Asia/Jakarta'): KingdomStateResponse {
   const today = getLocalDateString(timezone);
   const currentMonth = getLocalMonthString(timezone);
   const kingdomId = 'demo-kingdom-1';
   const userId = 'demo-user';
 
-  const campaigns: Campaign[] = STARTER_CAMPAIGNS.map((tpl, idx) => ({
+  const rawTemplates = [...STARTER_CAMPAIGNS, ...DEMO_EXTRA_CAMPAIGNS];
+  const rawCampaigns: Campaign[] = rawTemplates.map((tpl, idx) => ({
     id: `demo-campaign-${idx + 1}`,
     user_id: userId,
     kingdom_id: kingdomId,
@@ -236,11 +355,16 @@ export function createDemoState(timezone = 'Asia/Jakarta'): KingdomStateResponse
     status: 'active',
     dialogue_pool: tpl.dialogue_pool,
     completed_at: null,
+    started_at: addDays(today, -tpl.days_ago_started),
+    frequency_type: tpl.frequency_type,
+    interval_days: tpl.interval_days,
+    weekly_target: tpl.weekly_target,
+    evolution_stages: tpl.evolution_stages,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   }));
 
-  const monuments = [
+  const monuments: Monument[] = [
     {
       id: 'demo-monument-1',
       user_id: userId,
@@ -248,11 +372,32 @@ export function createDemoState(timezone = 'Asia/Jakarta'): KingdomStateResponse
       campaign_id: 'demo-completed-1',
       lore_name: 'Tugu Air Pagi Nusantara',
       habit_text: 'Minum 2 gelas air putih setelah bangun',
-      target_days: 30 as const,
-      completed_date: today,
+      target_days: 30,
+      started_date: addDays(today, -45),
+      completed_date: addDays(today, -15),
+      slot_id: 'd1_monument_1',
+      is_visible_on_map: true,
+      created_at: new Date().toISOString(),
+    },
+    {
+      id: 'demo-monument-2',
+      user_id: userId,
+      kingdom_id: kingdomId,
+      campaign_id: 'demo-completed-2',
+      lore_name: 'Prasasti Langkah Senja',
+      habit_text: 'Jalan santai sore 15 menit',
+      target_days: 12,
+      started_date: addDays(today, -32),
+      completed_date: addDays(today, -4),
+      slot_id: 'd1_monument_2',
+      is_visible_on_map: true,
       created_at: new Date().toISOString(),
     },
   ];
+
+  const campaigns = rawCampaigns.map((c) =>
+    hydrateCampaignState(c, [], today, timezone)
+  );
 
   return {
     kingdom: {

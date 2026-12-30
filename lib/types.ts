@@ -4,6 +4,26 @@ export type CampaignStatus = 'active' | 'completed' | 'archived';
 export type LogStatus = 'done' | 'miss' | 'truce';
 export type DayPhase = 'morning' | 'day' | 'dusk' | 'night';
 export type DayPhaseMode = 'auto' | DayPhase;
+export type FrequencyType = 'daily' | 'every_n_days' | 'weekly';
+
+export const MONUMENT_SLOTS = [
+  'd1_monument_1',
+  'd1_monument_2',
+  'd1_monument_3',
+] as const;
+
+export type MonumentSlotId = (typeof MONUMENT_SLOTS)[number];
+
+export const PLOT_ANCHORS = {
+  d1_castle_hill: { x: 148, y: 122 },
+  d1_tower_hill: { x: 378, y: 124 },
+  d1_garden_west: { x: 74, y: 178 },
+  d1_guild_north: { x: 256, y: 144 },
+  d1_monument_1: { x: 188, y: 178 },
+  d1_monument_2: { x: 292, y: 178 },
+  d1_monument_3: { x: 240, y: 154 },
+  d1_threat_gate: { x: 382, y: 224 },
+} as const;
 
 export interface AdvisorMeta {
   id: AdvisorId;
@@ -105,35 +125,35 @@ export const ARCHETYPE_META: Record<
     shortLabel: 'Ancaman',
     zoneName: 'Gerbang Selatan',
     accentClass: 'bg-violet-100 text-violet-900 border-violet-300',
-    zoneCenter: { x: 160, y: 152 },
+    zoneCenter: { x: 382, y: 212 },
   },
   fog: {
     label: 'Kabut Timur',
     shortLabel: 'Kabut',
-    zoneName: 'Tepian Sungai Timur',
+    zoneName: 'Gerbang & Tepian Sungai',
     accentClass: 'bg-slate-200 text-slate-900 border-slate-400',
-    zoneCenter: { x: 256, y: 122 },
+    zoneCenter: { x: 382, y: 204 },
   },
   tower: {
     label: 'Menara Cendekia',
     shortLabel: 'Menara',
-    zoneName: 'Bukit Menara Barat',
+    zoneName: 'Bukit Menara Timur',
     accentClass: 'bg-teal-100 text-teal-900 border-teal-300',
-    zoneCenter: { x: 64, y: 92 },
+    zoneCenter: { x: 378, y: 108 },
   },
   garden: {
     label: 'Taman & Surau',
     shortLabel: 'Taman',
-    zoneName: 'Pelataran Taman Timur',
+    zoneName: 'Taman & Surau Barat',
     accentClass: 'bg-emerald-100 text-emerald-900 border-emerald-300',
-    zoneCenter: { x: 250, y: 96 },
+    zoneCenter: { x: 74, y: 164 },
   },
   guild: {
     label: 'Barak Pengawal',
     shortLabel: 'Barak',
-    zoneName: 'Sayap Barak Barat',
+    zoneName: 'Balai Ksatria Utara',
     accentClass: 'bg-red-100 text-red-900 border-red-300',
-    zoneCenter: { x: 68, y: 132 },
+    zoneCenter: { x: 256, y: 132 },
   },
 };
 
@@ -171,12 +191,26 @@ export interface Campaign {
   visual_change_done: string;
   visual_change_miss: string;
   progress_days: number;
-  target_days: 30 | 60 | 90;
+  target_days: number;
   status: CampaignStatus;
   dialogue_pool: DialoguePool;
   completed_at: string | null;
+  started_at: string;
+  frequency_type: FrequencyType;
+  interval_days: number;
+  weekly_target: number;
+  evolution_stages: string[];
   created_at?: string;
   updated_at?: string;
+  // Hydrated runtime fields from API / demo hydrator
+  today_status?: LogStatus | null;
+  cycle_completed?: boolean;
+  cycle_done_count?: number;
+  cycle_start_date?: string;
+  cycle_end_date?: string;
+  next_due_date?: string;
+  visual_stage?: number;
+  last_log_date?: string | null;
 }
 
 export interface DailyLog {
@@ -196,8 +230,11 @@ export interface Monument {
   campaign_id: string;
   lore_name: string;
   habit_text: string;
-  target_days: 30 | 60 | 90;
+  target_days: number;
   completed_date: string;
+  started_date: string | null;
+  slot_id: string | null;
+  is_visible_on_map: boolean;
   created_at?: string;
 }
 
@@ -230,6 +267,7 @@ export interface HabitInterpretation {
   counter_bad_habit: string | null;
   visual_change_done: string;
   visual_change_miss: string;
+  evolution_stages: string[];
   dialogue_pool: DialoguePool;
   source?: 'gemini' | 'fallback';
 }
@@ -253,6 +291,12 @@ export interface KingdomStateResponse {
   rolloverSummary: RolloverSummary | null;
 }
 
+export interface StageUpInfo {
+  fromStage: number;
+  toStage: number;
+  stageDesc: string;
+}
+
 export interface VisualFeedbackEvent {
   id: string;
   kind: 'done' | 'miss' | 'truce' | 'monument' | 'create';
@@ -264,5 +308,6 @@ export interface VisualFeedbackEvent {
   statusLine: string;
   variantIndex: 0 | 1;
   dialoguePool: DialoguePool;
+  stageUp?: StageUpInfo | null;
   timestamp: number;
 }

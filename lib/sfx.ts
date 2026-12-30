@@ -98,3 +98,14 @@ export function playTapSfx() {
   if (!ctx) return;
   playTone(ctx, 620, 0, 0.04, 'triangle', 0.025);
 }
+
+export function playStageUpSfx() {
+  const ctx = getContext();
+  if (!ctx) return;
+  playTone(ctx, 523.25, 0, 0.08, 'square', 0.038); // C5
+  playTone(ctx, 659.25, 0.06, 0.08, 'square', 0.04); // E5
+  playTone(ctx, 783.99, 0.12, 0.09, 'square', 0.042); // G5
+  playTone(ctx, 987.77, 0.19, 0.1, 'triangle', 0.05); // B5
+  playTone(ctx, 1046.5, 0.27, 0.24, 'triangle', 0.06); // C6
+}
+

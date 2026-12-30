@@ -1,17 +1,39 @@
 import { NextResponse } from 'next/server';
 import { interpretHabit } from '@/lib/gemini';
 import { createClient } from '@/lib/supabase/server';
+import type { FrequencyType } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
+
+const VALID_FREQUENCIES: FrequencyType[] = ['daily', 'every_n_days', 'weekly'];
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
     const habitText =
       typeof body?.habitText === 'string' ? body.habitText.trim() : '';
-    const rawTarget = Number(body?.targetDays);
-    const targetDays: 30 | 60 | 90 =
-      rawTarget === 60 ? 60 : rawTarget === 90 ? 90 : 30;
+
+    const rawPoints = Number(body?.targetPoints ?? body?.targetDays);
+    const targetPoints = Number.isFinite(rawPoints)
+      ? Math.min(365, Math.max(4, Math.round(rawPoints)))
+      : 30;
+
+    const rawFreq = body?.frequencyType ?? body?.frequency_type;
+    const frequencyType: FrequencyType = VALID_FREQUENCIES.includes(rawFreq)
+      ? rawFreq
+      : 'daily';
+
+    const rawInterval = Number(body?.intervalDays ?? body?.interval_days);
+    const intervalDays =
+      frequencyType === 'every_n_days' && Number.isFinite(rawInterval)
+        ? Math.min(30, Math.max(1, Math.round(rawInterval)))
+        : 1;
+
+    const rawWeekly = Number(body?.weeklyTarget ?? body?.weekly_target);
+    const weeklyTarget =
+      frequencyType === 'weekly' && Number.isFinite(rawWeekly)
+        ? Math.min(7, Math.max(1, Math.round(rawWeekly)))
+        : 1;
 
     if (!habitText || habitText.length < 3) {
       return NextResponse.json(
@@ -34,7 +56,13 @@ export async function POST(request: Request) {
       }
     }
 
-    const interpretation = await interpretHabit(habitText, targetDays);
+    const interpretation = await interpretHabit({
+      habitText,
+      targetPoints,
+      frequencyType,
+      intervalDays,
+      weeklyTarget,
+    });
     return NextResponse.json(interpretation);
   } catch (err) {
     console.error('POST /api/habits/interpret failed:', err);

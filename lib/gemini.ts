@@ -1,6 +1,9 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { sanitizeIndonesianText } from './dates';
-import { buildFallbackInterpretation } from './fallback-interpret';
+import {
+  buildDefaultEvolutionStages,
+  buildFallbackInterpretation,
+} from './fallback-interpret';
 import type {
   AdvisorId,
   Archetype,
@@ -9,28 +12,35 @@ import type {
   DailyLog,
   DialogueEntry,
   DialoguePool,
+  FrequencyType,
   HabitInterpretation,
   Monument,
 } from './types';
 
-const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
-const MODEL_FALLBACK_ORDER = [
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
-  'gemini-3.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.5-flash',
-];
+const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite';
+const MODEL_FALLBACK_ORDER = ['gemini-2.5-flash-lite', 'gemini-2.5-flash'];
 
 function sanitizeDialogueEntry(entry: DialogueEntry): DialogueEntry {
   return {
     done: [
-      sanitizeIndonesianText(entry.done?.[0] || 'Langkah baik hari ini membuat kerajaan semakin bersinar.'),
-      sanitizeIndonesianText(entry.done?.[1] || 'Konsistensi Baginda memberi semangat baru bagi seluruh warga.'),
+      sanitizeIndonesianText(
+        entry.done?.[0] ||
+          'Langkah baik kali ini membuat kerajaan semakin bersinar.'
+      ),
+      sanitizeIndonesianText(
+        entry.done?.[1] ||
+          'Konsistensi Baginda memberi semangat baru bagi seluruh warga.'
+      ),
     ],
     miss: [
-      sanitizeIndonesianText(entry.miss?.[0] || 'Tidak apa terlewat satu hari, kita hanya mundur selangkah saja.'),
-      sanitizeIndonesianText(entry.miss?.[1] || 'Besok selalu menjadi kesempatan baru untuk melanjutkan perjalanan.'),
+      sanitizeIndonesianText(
+        entry.miss?.[0] ||
+          'Tidak apa terlewat satu kali, kita hanya mundur satu poin saja.'
+      ),
+      sanitizeIndonesianText(
+        entry.miss?.[1] ||
+          'Jadwal berikutnya selalu menjadi kesempatan baru untuk melanjutkan perjalanan.'
+      ),
     ],
     monument: sanitizeIndonesianText(
       entry.monument || 'Monumen emas kini berdiri megah di pelataran kerajaan.'
@@ -45,18 +55,39 @@ function sanitizePool(pool: Partial<DialoguePool> | undefined): DialoguePool {
     result[k] = sanitizeDialogueEntry(
       pool?.[k] ?? {
         done: [
-          'Langkah baik hari ini membuat kerajaan semakin bersinar.',
+          'Langkah baik kali ini membuat kerajaan semakin bersinar.',
           'Konsistensi Baginda memberi semangat baru bagi seluruh warga.',
         ],
         miss: [
-          'Tidak apa terlewat satu hari, kita hanya mundur selangkah saja.',
-          'Besok selalu menjadi kesempatan baru untuk melanjutkan perjalanan.',
+          'Tidak apa terlewat satu kali, kita hanya mundur satu poin saja.',
+          'Jadwal berikutnya selalu menjadi kesempatan baru untuk melanjutkan perjalanan.',
         ],
         monument: 'Monumen emas kini berdiri megah di pelataran kerajaan.',
       }
     );
   }
   return result;
+}
+
+export function normalizeEvolutionStages(
+  rawStages: unknown,
+  archetype: Archetype,
+  loreName: string
+): string[] {
+  const fallback = buildDefaultEvolutionStages(archetype, loreName);
+  if (!Array.isArray(rawStages)) return fallback;
+
+  const cleaned = rawStages
+    .map((item) =>
+      typeof item === 'string' ? sanitizeIndonesianText(item) : ''
+    )
+    .filter((s) => s.length > 0)
+    .slice(0, 10);
+
+  while (cleaned.length < 10) {
+    cleaned.push(fallback[cleaned.length] || `Tahap ${cleaned.length + 1} ${loreName} semakin berkembang.`);
+  }
+  return cleaned;
 }
 
 const VALID_ARCHETYPES: Archetype[] = [
@@ -73,23 +104,29 @@ const VALID_ADVISORS: AdvisorId[] = [
   'scientist',
 ];
 
-const DIALOGUE_ENTRY_SCHEMA = {
+const advisorDialoguesSchema = {
   type: Type.OBJECT,
   properties: {
     done: {
       type: Type.ARRAY,
       items: { type: Type.STRING },
+      description: '2 variasi kalimat singkat saat Raja menuntaskan habit.',
     },
     miss: {
       type: Type.ARRAY,
       items: { type: Type.STRING },
+      description: '2 variasi kalimat singkat suportif saat Raja miss (-1 poin).',
     },
-    monument: { type: Type.STRING },
+    monument: {
+      type: Type.STRING,
+      description:
+        '1 kalimat perayaan saat campaign tuntas 100% dan Monumen berdiri.',
+    },
   },
   required: ['done', 'miss', 'monument'],
 };
 
-const INTERPRET_SCHEMA = {
+export const habitInterpretationSchema = {
   type: Type.OBJECT,
   properties: {
     archetype: {
@@ -100,18 +137,41 @@ const INTERPRET_SCHEMA = {
       type: Type.STRING,
       enum: ['vizier', 'commander', 'ustad', 'scientist'],
     },
-    lore_name: { type: Type.STRING },
-    lore_desc: { type: Type.STRING },
-    counter_bad_habit: { type: Type.STRING, nullable: true },
-    visual_change_done: { type: Type.STRING },
-    visual_change_miss: { type: Type.STRING },
+    lore_name: {
+      type: Type.STRING,
+      description: 'Nama elemen atau ancaman kerajaan yang unik (2-4 kata).',
+    },
+    lore_desc: {
+      type: Type.STRING,
+      description:
+        'Deskripsi singkat (1-2 kalimat) dampak habit ini pada kerajaan.',
+    },
+    counter_bad_habit: {
+      type: Type.STRING,
+      nullable: true,
+      description: 'Kebiasaan buruk yang otomatis ditekan, atau null.',
+    },
+    visual_change_done: {
+      type: Type.STRING,
+      description: 'Notifikasi singkat dampak visual saat selesai.',
+    },
+    visual_change_miss: {
+      type: Type.STRING,
+      description: 'Notifikasi singkat dampak visual saat miss.',
+    },
+    evolution_stages: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description:
+        'Tepat 10 deskripsi evolusi visual dari Stage 1 (awal) sampai Stage 10 (Monumen Abadi bersinar).',
+    },
     dialogue_pool: {
       type: Type.OBJECT,
       properties: {
-        vizier: DIALOGUE_ENTRY_SCHEMA,
-        commander: DIALOGUE_ENTRY_SCHEMA,
-        ustad: DIALOGUE_ENTRY_SCHEMA,
-        scientist: DIALOGUE_ENTRY_SCHEMA,
+        vizier: advisorDialoguesSchema,
+        commander: advisorDialoguesSchema,
+        ustad: advisorDialoguesSchema,
+        scientist: advisorDialoguesSchema,
       },
       required: ['vizier', 'commander', 'ustad', 'scientist'],
     },
@@ -121,9 +181,9 @@ const INTERPRET_SCHEMA = {
     'lead_advisor',
     'lore_name',
     'lore_desc',
-    'counter_bad_habit',
     'visual_change_done',
     'visual_change_miss',
+    'evolution_stages',
     'dialogue_pool',
   ],
 };
@@ -147,14 +207,40 @@ const COUNCIL_SCHEMA = {
   required: ['headline', 'focus_recommendation', 'perspectives'],
 };
 
-async function callGeminiJson<T>(prompt: string, schema: object): Promise<T> {
+const SYSTEM_INSTRUCTION_INTERPRET = `Kamu adalah Game Master untuk aplikasi gamified habit tracker bergaya Cozy Pixel Art Nusantara-Medieval bernama "Kerajaan Habit".
+Pengguna adalah seorang Raja yang ingin membangun kebiasaan baik atau mengurangi kebiasaan buruk dengan frekuensi tertentu (harian, tiap N hari, atau mingguan).
+
+Tugasmu:
+1. Tafsirkan input habit pengguna (bahasa Indonesia santai) menjadi elemen dunia kerajaan yang kreatif dan relevan (misal: "nabung 30 hari" -> "Gudang Emas Kerajaan", "tidur jam 9" -> "Wabah Sleepwalker").
+2. Deteksi apakah habit tersebut secara tidak langsung menekan kebiasaan buruk tertentu (counter_bad_habit, atau null jika tidak ada).
+3. Pilih tepat 1 archetype visual dari daftar tetap:
+   - "threat": gangguan makhluk/serangan di gerbang (begadang, belanja impulsif, merokok)
+   - "fog": kabut/cuaca yang mengganggu fokus (doomscrolling, distraksi HP, prokrastinasi)
+   - "tower": menara ilmu/riset (belajar, baca buku, coding, bahasa)
+   - "garden": taman/surau/mata air/gudang makmur (ibadah, nabung, minum air, makan sehat)
+   - "guild": barak/balai ksatria (olahraga, lari, gym, latihan fisik)
+4. Pilih 1 "lead_advisor" paling relevan sebagai pembicara utama:
+   - "vizier": Penasihat Aldric (wisdom, psikologis, kontrol diri)
+   - "commander": Panglima Bram (fisik, tubuh, stamina)
+   - "ustad": Ustad Hasan (religius, spiritual, amanah tubuh, keberkahan waktu)
+   - "scientist": Ilmuwan Arka (logika, otak, ritme sirkadian, dopamin, sistem)
+5. Rancang "evolution_stages": array berisi TEPAT 10 string singkat (maksimal 10 kata per tahap) yang menggambarkan evolusi visual bangunan/ancaman dari Stage 1 (awal sederhana) hingga Stage 10 (Monumen Abadi yang selalu bersinar).
+6. Tulis "dialogue_pool" berbahasa Indonesia yang natural, hangat, singkat (maksimal 2 kalimat), tanpa bahasa kaku atau tanda em-dash, untuk KEEMPAT tokoh Dewan Penasihat.`;
+
+async function callGeminiJson<T>(
+  prompt: string,
+  schema: object,
+  systemInstruction?: string
+): Promise<T> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY_MISSING');
   }
 
   const ai = new GoogleGenAI({ apiKey });
-  const modelsToTry = Array.from(new Set([DEFAULT_MODEL, ...MODEL_FALLBACK_ORDER]));
+  const modelsToTry = Array.from(
+    new Set([DEFAULT_MODEL, ...MODEL_FALLBACK_ORDER])
+  );
 
   let lastError: unknown;
   for (const model of modelsToTry) {
@@ -163,6 +249,7 @@ async function callGeminiJson<T>(prompt: string, schema: object): Promise<T> {
         model,
         contents: prompt,
         config: {
+          ...(systemInstruction ? { systemInstruction } : {}),
           responseMimeType: 'application/json',
           responseSchema: schema,
           temperature: 0.7,
@@ -178,41 +265,55 @@ async function callGeminiJson<T>(prompt: string, schema: object): Promise<T> {
   throw lastError ?? new Error('Gemini request failed');
 }
 
-export async function interpretHabit(
-  habitText: string,
-  targetDays: 30 | 60 | 90
-): Promise<HabitInterpretation> {
+export interface InterpretHabitInput {
+  habitText: string;
+  targetPoints: number;
+  frequencyType?: FrequencyType;
+  intervalDays?: number;
+  weeklyTarget?: number;
+}
+
+export async function interpretHabit({
+  habitText,
+  targetPoints,
+  frequencyType = 'daily',
+  intervalDays = 1,
+  weeklyTarget = 1,
+}: InterpretHabitInput): Promise<HabitInterpretation> {
   const cleanHabit = habitText.trim().slice(0, 140);
+  const clampedTarget = Math.min(365, Math.max(4, Math.round(targetPoints || 30)));
+  const cleanInterval = Math.max(1, Math.round(intervalDays || 1));
+  const cleanWeekly = Math.min(7, Math.max(1, Math.round(weeklyTarget || 1)));
+
   if (!process.env.GEMINI_API_KEY) {
-    return buildFallbackInterpretation(cleanHabit, targetDays);
+    return buildFallbackInterpretation(
+      cleanHabit,
+      clampedTarget,
+      frequencyType,
+      cleanInterval,
+      cleanWeekly
+    );
   }
 
-  const prompt = `Kamu adalah Game Master untuk aplikasi pelacak kebiasaan bertema kerajaan Nusantara abad pertengahan yang hangat bernama "Kerajaan Habit".
-Pengguna adalah Baginda Raja.
+  const freqLabel =
+    frequencyType === 'every_n_days'
+      ? `Tiap ${cleanInterval} hari sekali`
+      : frequencyType === 'weekly'
+        ? `Mingguan (${cleanWeekly}x seminggu, Senin sampai Minggu)`
+        : 'Harian';
+  const unitLabel = frequencyType === 'daily' ? 'hari' : 'sesi';
 
-Kebiasaan baru: "${cleanHabit}"
-Durasi kampanye: ${targetDays} hari
+  const prompt = `Input habit baru dari Baginda Raja: "${cleanHabit}"
+Frekuensi: ${freqLabel}
+Target kampanye: ${clampedTarget} ${unitLabel}
 
-Tafsirkan kebiasaan tersebut ke dalam dunia kerajaan Nusantara dengan aturan berikut:
-1. Pilih archetype paling pas:
-   - "threat": kebiasaan untuk mengalahkan musuh/bahaya malam/kecanduan (contoh: tidur tepat waktu melawan Begadang).
-   - "fog": kebiasaan membersihkan kekacauan, boros, atau kebiasaan menunda.
-   - "tower": kebiasaan belajar, membaca, menulis, fokus, pengetahuan.
-   - "garden": kebiasaan spiritual, dzikir, ketenangan, syukur, perawatan diri lembut.
-   - "guild": kebiasaan fisik, olahraga, makan sehat, hidrasi, ketangguhan.
-2. Pilih lead_advisor paling relevan:
-   - "vizier" (Penasihat Aldric, Wisdom & Psikologis)
-   - "commander" (Panglima Bram, Fisik & Tubuh)
-   - "ustad" (Ustad Hasan, Religius & Spiritual)
-   - "scientist" (Ilmuwan Arka, Logika & Otak)
-3. counter_bad_habit: isi dengan kebiasaan buruk yang otomatis terlawan (misal "Begadang" untuk tidur jam 21.00), atau null jika tidak jelas.
-4. Bahasa Indonesia harus sangat alami, hangat, ramah, ringkas (maksimal 2 kalimat per dialog), tanpa gaya kaku AI, dan TANPA tanda em-dash (—) atau en-dash (–).
-5. dialogue_pool wajib mengisi ke-4 penasihat: done berisi tepat 2 variasi kalimat saat selesai, miss berisi tepat 2 variasi kalimat yang suportif (ingat aturan anti-burnout: hanya mundur 1 hari, bukan reset 0), monument berisi 1 pesan perayaan saat kampanye ${targetDays} hari selesai.`;
+Pastikan evolution_stages berisi TEPAT 10 tahap dari Stage 1 sampai Stage 10 (Monumen Abadi bersinar emas), dialogue_pool mengisi ke-4 penasihat (done: 2 kalimat, miss: 2 kalimat suportif karena miss hanya -1 poin dan tidak reset ke 0, monument: 1 kalimat perayaan), serta hindari tanda em-dash atau en-dash.`;
 
   try {
     const raw = await callGeminiJson<HabitInterpretation>(
       prompt,
-      INTERPRET_SCHEMA
+      habitInterpretationSchema,
+      SYSTEM_INSTRUCTION_INTERPRET
     );
     const archetype = VALID_ARCHETYPES.includes(raw.archetype)
       ? raw.archetype
@@ -220,11 +321,14 @@ Tafsirkan kebiasaan tersebut ke dalam dunia kerajaan Nusantara dengan aturan ber
     const lead_advisor = VALID_ADVISORS.includes(raw.lead_advisor)
       ? raw.lead_advisor
       : 'vizier';
+    const lore_name = sanitizeIndonesianText(
+      raw.lore_name || 'Kampanye Nusantara'
+    ).slice(0, 60);
 
     return {
       archetype,
       lead_advisor,
-      lore_name: sanitizeIndonesianText(raw.lore_name || 'Kampanye Nusantara').slice(0, 60),
+      lore_name,
       lore_desc: sanitizeIndonesianText(raw.lore_desc || ''),
       counter_bad_habit: raw.counter_bad_habit
         ? sanitizeIndonesianText(raw.counter_bad_habit).slice(0, 48)
@@ -235,12 +339,23 @@ Tafsirkan kebiasaan tersebut ke dalam dunia kerajaan Nusantara dengan aturan ber
       visual_change_miss: sanitizeIndonesianText(
         raw.visual_change_miss || 'Bayangan tipis sempat mendekati kerajaan.'
       ),
+      evolution_stages: normalizeEvolutionStages(
+        raw.evolution_stages,
+        archetype,
+        lore_name
+      ),
       dialogue_pool: sanitizePool(raw.dialogue_pool),
       source: 'gemini',
     };
   } catch (err) {
     console.warn('Gemini interpret fallback:', err);
-    return buildFallbackInterpretation(cleanHabit, targetDays);
+    return buildFallbackInterpretation(
+      cleanHabit,
+      clampedTarget,
+      frequencyType,
+      cleanInterval,
+      cleanWeekly
+    );
   }
 }
 
@@ -294,7 +409,8 @@ export async function generateWeeklyCouncil(input: {
   const campaignList = input.campaigns
     .filter((c) => c.status === 'active')
     .map(
-      (c) => `- ${c.habit_text} (${c.progress_days}/${c.target_days} hari, penasihat: ${c.lead_advisor})`
+      (c) =>
+        `- ${c.habit_text} (${c.progress_days}/${c.target_days} poin, frekuensi: ${c.frequency_type}, penasihat: ${c.lead_advisor})`
     )
     .join('\n');
 
@@ -310,7 +426,7 @@ Statistik 7 hari terakhir:
 Kampanye aktif:
 ${campaignList || '- Belum ada kampanye aktif'}
 
-Buat ringkasan sidang mingguan dalam Bahasa Indonesia yang hangat, alami, jujur, tidak menghakimi, maksimal 2 kalimat per penasihat, dan TANPA em-dash (—) atau en-dash (–).`;
+Buat ringkasan sidang mingguan dalam Bahasa Indonesia yang hangat, alami, jujur, tidak menghakimi, maksimal 2 kalimat per penasihat, dan TANPA em-dash atau en-dash.`;
 
   try {
     const raw = await callGeminiJson<Omit<CouncilSummaryData, 'stats'>>(
