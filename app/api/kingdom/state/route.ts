@@ -11,7 +11,7 @@ import {
   getWeekStartDate,
   hydrateCampaignState,
 } from '@/lib/dates';
-import { findNextAvailableTile } from '@/lib/iso-map';
+import { findNextAvailableTile, isValidBuildSlot } from '@/lib/sideview-map';
 import { STARTER_CAMPAIGNS } from '@/lib/starter-campaigns';
 import { createClient } from '@/lib/supabase/server';
 import type {
@@ -144,12 +144,9 @@ export async function GET() {
     const campaigns = (campaignsRes.data ?? []) as Campaign[];
     const monuments = (monumentsEarlyRes.data ?? []) as Monument[];
 
-    // 3b. Auto-backfill missing (grid_x, grid_y) on active campaigns so legacy rows render on the isometric map
+    // 3b. Auto-migrate missing or legacy v1.2 (grid_x, grid_y) to v2.0 horizontal slots (grid_y = 0)
     for (const camp of campaigns) {
-      if (
-        camp.status === 'active' &&
-        (typeof camp.grid_x !== 'number' || typeof camp.grid_y !== 'number')
-      ) {
+      if (camp.status === 'active' && !isValidBuildSlot(camp.grid_x, camp.grid_y)) {
         const freeTile = findNextAvailableTile(campaigns, monuments, null, camp.id);
         if (freeTile) {
           camp.grid_x = freeTile.gx;
@@ -158,6 +155,20 @@ export async function GET() {
             .from('campaigns')
             .update({ grid_x: freeTile.gx, grid_y: freeTile.gy })
             .eq('id', camp.id)
+            .eq('user_id', user.id);
+        }
+      }
+    }
+    for (const mon of monuments) {
+      if (mon.is_visible_on_map && !isValidBuildSlot(mon.grid_x, mon.grid_y)) {
+        const freeTile = findNextAvailableTile(campaigns, monuments, null, mon.id);
+        if (freeTile) {
+          mon.grid_x = freeTile.gx;
+          mon.grid_y = freeTile.gy;
+          await supabase
+            .from('monuments')
+            .update({ grid_x: freeTile.gx, grid_y: freeTile.gy })
+            .eq('id', mon.id)
             .eq('user_id', user.id);
         }
       }

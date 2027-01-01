@@ -26,7 +26,12 @@ import {
   getWeekStartDate,
   hydrateCampaignState,
 } from '@/lib/dates';
-import { findNextAvailableTile, isTileAvailable } from '@/lib/iso-map';
+import {
+  findNextAvailableTile,
+  formatSlotLabel,
+  isTileAvailable,
+  isValidBuildSlot,
+} from '@/lib/sideview-map';
 import {
   isSfxMuted,
   playBulldozeSfx,
@@ -67,7 +72,7 @@ interface KingdomAppProps {
   userEmail?: string | null;
 }
 
-const DEMO_STORAGE_KEY = 'kerajaan-habit-demo-state-v1_2';
+const DEMO_STORAGE_KEY = 'kerajaan-habit-demo-state-v2_0';
 
 function normalizeDemoState(raw: KingdomStateResponse): KingdomStateResponse {
   const timezone = raw.kingdom?.timezone || 'Asia/Jakarta';
@@ -114,13 +119,22 @@ function normalizeDemoState(raw: KingdomStateResponse): KingdomStateResponse {
     )
   );
 
-  // Backfill any missing coords in demo state
+  // Backfill/migrate missing or legacy v1.2 coords to horizontal v2.0 slots (grid_y = 0)
   for (const c of campaigns) {
-    if (c.status === 'active' && (c.grid_x === null || c.grid_y === null)) {
+    if (c.status === 'active' && !isValidBuildSlot(c.grid_x, c.grid_y)) {
       const free = findNextAvailableTile(campaigns, monuments, null, c.id);
       if (free) {
         c.grid_x = free.gx;
         c.grid_y = free.gy;
+      }
+    }
+  }
+  for (const m of monuments) {
+    if (m.is_visible_on_map && !isValidBuildSlot(m.grid_x, m.grid_y)) {
+      const free = findNextAvailableTile(campaigns, monuments, null, m.id);
+      if (free) {
+        m.grid_x = free.gx;
+        m.grid_y = free.gy;
       }
     }
   }
@@ -697,7 +711,7 @@ export default function KingdomApp({
 
     if (!isTileAvailable(gx, gy, state.campaigns, state.monuments, excludeId)) {
       setBannerError(
-        `Petak (${gx}, ${gy}) tidak bisa dibangun atau sudah terisi. Pilih petak rumput hijau.`
+        `Lahan ${formatSlotLabel(gx)} sudah terisi atau bukan lahan kosong. Pilih patok hijau bercahaya.`
       );
       return;
     }
@@ -753,7 +767,7 @@ export default function KingdomApp({
             leadAdvisor: created.lead_advisor,
             campaignTitle: created.habit_text,
             calloutText: 'DIBANGUN!',
-            statusLine: `"${created.lore_name}" berdiri di petak (${gx}, ${gy}).`,
+            statusLine: `"${created.lore_name}" berdiri di ${formatSlotLabel(gx)}.`,
             visualLine: created.visual_change_done,
             variantIndex: 0,
             dialoguePool: created.dialogue_pool,
@@ -800,7 +814,7 @@ export default function KingdomApp({
             leadAdvisor: created.lead_advisor,
             campaignTitle: created.habit_text,
             calloutText: 'DIBANGUN!',
-            statusLine: `"${created.lore_name}" berdiri di petak (${gx}, ${gy}).`,
+            statusLine: `"${created.lore_name}" berdiri di ${formatSlotLabel(gx)}.`,
             visualLine: created.visual_change_done,
             variantIndex: 0,
             dialoguePool: created.dialogue_pool,
@@ -1253,7 +1267,7 @@ export default function KingdomApp({
                 Kerajaan Habit
               </h1>
               <span className="rounded-full border border-amber-500 bg-amber-100 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-950">
-                v1.2.1
+                v2.0
               </span>
               {mode === 'demo' && (
                 <span className="rounded-full border border-amber-400 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">
@@ -1468,8 +1482,8 @@ export default function KingdomApp({
                     Belum ada kampanye aktif
                   </p>
                   <p className="mt-1 text-xs text-[#6f533a]">
-                    Tambahkan kebiasaan baru dan pilih petak rumput hijau untuk
-                    mulai membangun kota isometrik Baginda.
+                    Tambahkan kebiasaan baru dan pilih lahan kosong bercahaya hijau untuk
+                    mulai membangun Kerajaan Nusantara Baginda.
                   </p>
                 </div>
               ) : (
@@ -1501,7 +1515,7 @@ export default function KingdomApp({
                   <span className="flex items-center gap-2">
                     <Landmark className="h-4 w-4 text-amber-700" />
                     {visibleMonumentsCount}/{state.monuments.length} Monumen
-                    berdiri di peta 16×16
+                    berdiri di Kerajaan
                   </span>
                   <span className="text-[11px] underline">Kelola Babad</span>
                 </button>

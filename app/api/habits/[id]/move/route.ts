@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { addDays, getLocalDateString, hydrateCampaignState } from '@/lib/dates';
-import { isTileAvailable } from '@/lib/iso-map';
+import { isTileAvailable } from '@/lib/sideview-map';
 import { createClient } from '@/lib/supabase/server';
 import type { Campaign, DailyLog, Monument } from '@/lib/types';
 

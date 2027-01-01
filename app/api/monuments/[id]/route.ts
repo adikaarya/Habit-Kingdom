@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { findNextAvailableTile, isTileAvailable } from '@/lib/iso-map';
+import { findNextAvailableTile, isTileAvailable } from '@/lib/sideview-map';
 import { createClient } from '@/lib/supabase/server';
 import type { Campaign, Monument } from '@/lib/types';
 

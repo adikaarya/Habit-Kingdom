@@ -25,6 +25,7 @@ import {
   getProgressUnitLabel,
   getRunningDayNumber,
 } from '@/lib/dates';
+import { formatSlotLabel } from '@/lib/sideview-map';
 import { ADVISORS, ARCHETYPE_META } from '@/lib/types';
 import type { Campaign, DailyLog } from '@/lib/types';
 
@@ -184,7 +185,8 @@ export default function HabitCard({
                 onClick={() => onInspect(campaign)}
                 className="inline-flex items-center gap-0.5 rounded bg-[#f5eada] px-1.5 py-0.5 text-[9px] font-bold text-[#5c3e26] hover:bg-amber-100"
               >
-                <MapPin className="h-2.5 w-2.5" />({campaign.grid_x}, {campaign.grid_y})
+                <MapPin className="h-2.5 w-2.5" />
+                {formatSlotLabel(campaign.grid_x)}
               </button>
             )}
           </p>

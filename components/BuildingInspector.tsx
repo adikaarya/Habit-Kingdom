@@ -23,10 +23,11 @@ import {
 } from '@/lib/dates';
 import { buildDefaultEvolutionStages } from '@/lib/fallback-interpret';
 import {
+  formatSlotLabel,
   getMonumentSpriteKey,
   getSpriteKeyForStage,
   getSpritePublicPath,
-} from '@/lib/iso-map';
+} from '@/lib/sideview-map';
 import { ADVISORS, ARCHETYPE_META } from '@/lib/types';
 import type { Campaign, Monument } from '@/lib/types';
 
@@ -169,7 +170,8 @@ export default function BuildingInspector({
               </span>
               {typeof gridX === 'number' && typeof gridY === 'number' && (
                 <span className="inline-flex items-center gap-0.5 rounded-full border border-[#d6c2a5] bg-[#f7efe0] px-2 py-0.5 text-[9px] font-bold text-[#5c3e26]">
-                  <MapPin className="h-2.5 w-2.5" />({gridX}, {gridY})
+                  <MapPin className="h-2.5 w-2.5" />
+                  {formatSlotLabel(gridX)}
                 </span>
               )}
             </div>
@@ -198,11 +200,16 @@ export default function BuildingInspector({
               ? 'border-amber-500 bg-gradient-to-b from-[#fff3bf] via-[#fffaf0] to-[#dff0cf]'
               : previewStage >= 7
                 ? 'border-amber-400 bg-gradient-to-b from-[#fef3c7] via-[#f7f4e4] to-[#cfe8b8]'
-                : 'border-[#d4bc98] bg-gradient-to-b from-[#c8ecf2] via-[#e9f5df] to-[#b5db94]'
+                : 'border-[#d4bc98] bg-gradient-to-b from-[#9ad7e8] via-[#d9f0e4] to-[#2d6f96]'
           }`}
         >
+          {/* Decorative panoramic ground & river strip */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-b from-[#62aa5a] via-[#5e4434] to-[#1f5477] opacity-25"
+          />
           {/* Top pill inside showcase */}
-          <div className="mb-1.5 flex items-center justify-between gap-2">
+          <div className="relative z-10 mb-1.5 flex items-center justify-between gap-2">
             <span
               id="showcase-status-badge"
               className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${
@@ -247,7 +254,7 @@ export default function BuildingInspector({
           </div>
 
           {/* 160x160 Crisp Pixel Art Showcase + Prev/Next Controls */}
-          <div className="flex items-center justify-between gap-2">
+          <div className="relative z-10 flex items-center justify-between gap-2">
             <button
               type="button"
               id="showcase-prev-btn"
@@ -259,15 +266,15 @@ export default function BuildingInspector({
               <ChevronLeft className="h-4 w-4" />
             </button>
 
-            <div className="relative flex h-40 w-40 items-center justify-center sm:h-44 sm:w-44">
+            <div className="relative flex h-40 w-40 items-end justify-center pb-1 sm:h-44 sm:w-44">
               {previewStage >= 7 && (
                 <div
                   className="pointer-events-none absolute inset-1 rounded-full opacity-75 blur-md"
                   style={{
                     background:
                       previewStage === 10
-                        ? 'radial-gradient(circle, rgba(255,232,125,0.9) 0%, rgba(255,190,85,0) 72%)'
-                        : 'radial-gradient(circle, rgba(255,224,102,0.55) 0%, rgba(255,190,85,0) 70%)',
+                        ? 'radial-gradient(circle, rgba(255,232,125,0.92) 0%, rgba(255,190,85,0) 72%)'
+                        : 'radial-gradient(circle, rgba(255,224,102,0.58) 0%, rgba(255,190,85,0) 70%)',
                   }}
                 />
               )}
@@ -275,7 +282,7 @@ export default function BuildingInspector({
                 id="showcase-main-img"
                 src={getSpritePublicPath(previewSpriteKey)}
                 alt={`${loreName} Stage ${previewStage}`}
-                className="pixelated relative z-10 h-40 w-40 object-contain drop-shadow-[0_6px_8px_rgba(35,27,46,0.28)]"
+                className="pixelated relative z-10 h-40 w-40 object-contain object-bottom drop-shadow-[0_6px_8px_rgba(35,27,46,0.3)]"
               />
             </div>
 

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getLocalDateString, hydrateCampaignState } from '@/lib/dates';
 import { normalizeEvolutionStages } from '@/lib/gemini';
-import { findNextAvailableTile, isTileAvailable } from '@/lib/iso-map';
+import { findNextAvailableTile, isTileAvailable } from '@/lib/sideview-map';
 import { createClient } from '@/lib/supabase/server';
 import type {
   AdvisorId,

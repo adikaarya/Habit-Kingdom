@@ -9,7 +9,11 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { formatShortIndonesianDate } from '@/lib/dates';
-import { getMonumentSpriteKey, getSpritePublicPath } from '@/lib/iso-map';
+import {
+  formatSlotLabel,
+  getMonumentSpriteKey,
+  getSpritePublicPath,
+} from '@/lib/sideview-map';
 import { ADVISORS, ADVISOR_ORDER } from '@/lib/types';
 import type { CouncilSummaryRow, Monument } from '@/lib/types';
 
@@ -51,7 +55,7 @@ export default function ChronicleTab({
             </h2>
           </div>
           <span className="rounded-full border border-[#d8c3a5] bg-[#f7efe0] px-2 py-0.5 text-[10px] font-bold text-[#5c3e26]">
-            {visibleCount}/{monuments.length} berdiri di peta 16×16
+            {visibleCount}/{monuments.length} berdiri di Kerajaan
           </span>
         </div>
 
@@ -59,7 +63,7 @@ export default function ChronicleTab({
           <p className="mt-3 rounded-xl border border-dashed border-[#d8c3a5] bg-[#faf4e8] p-3 text-xs leading-relaxed text-[#6f533a]">
             Belum ada monumen yang berdiri. Selesaikan satu kampanye hingga
             Stage 10 (100%) agar Monumen Abadi bersinar emas permanen di peta
-            isometrik.
+            Nusantara.
           </p>
         ) : (
           <div className="mt-3 space-y-2.5">
@@ -111,7 +115,7 @@ export default function ChronicleTab({
                           }`}
                         >
                           {isVisible
-                            ? `Petak (${m.grid_x}, ${m.grid_y})`
+                            ? formatSlotLabel(m.grid_x)
                             : 'Tersimpan di Babad'}
                         </span>
                       </div>
