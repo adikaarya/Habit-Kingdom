@@ -181,6 +181,12 @@ export default function KingdomApp({
   const [bannerError, setBannerError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!bannerError) return;
+    const timer = window.setTimeout(() => setBannerError(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [bannerError]);
+
+  useEffect(() => {
     const rafId = window.requestAnimationFrame(() => {
       setMuted(isSfxMuted());
       if (mode === 'demo') {
@@ -711,7 +717,7 @@ export default function KingdomApp({
 
     if (!isTileAvailable(gx, gy, state.campaigns, state.monuments, excludeId)) {
       setBannerError(
-        `Lahan ${formatSlotLabel(gx)} sudah terisi atau bukan lahan kosong. Pilih patok hijau bercahaya.`
+        `Lahan ${formatSlotLabel(gx)} sudah terisi atau bukan lahan kosong. Pilih slot lahan kosong lain.`
       );
       return;
     }
@@ -959,7 +965,7 @@ export default function KingdomApp({
     );
     if (!free) {
       setBannerError(
-        'Tidak ada petak rumput kosong tersisa di peta. Pindahkan atau bongkar salah satu bangunan terlebih dahulu.'
+        'Tidak ada slot lahan kosong tersisa di peta. Pindahkan atau bongkar salah satu bangunan terlebih dahulu.'
       );
       return;
     }
@@ -1267,7 +1273,7 @@ export default function KingdomApp({
                 Kerajaan Habit
               </h1>
               <span className="rounded-full border border-amber-500 bg-amber-100 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-950">
-                v2.0
+                v2.0.1
               </span>
               {mode === 'demo' && (
                 <span className="rounded-full border border-amber-400 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">

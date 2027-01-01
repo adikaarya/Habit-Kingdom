@@ -86,7 +86,7 @@ export async function PATCH(
       return NextResponse.json(
         {
           error:
-            'Petak tujuan sudah terisi atau tidak dapat dibangun. Pilih petak rumput hijau.',
+            'Slot lahan tujuan sudah terisi atau tidak dapat dibangun. Pilih slot lahan kosong lain.',
         },
         { status: 409 }
       );

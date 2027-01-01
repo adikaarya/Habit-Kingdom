@@ -177,7 +177,7 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             error:
-              'Petak yang dipilih sudah terisi atau tidak dapat dibangun. Pilih petak rumput kosong lain.',
+              'Slot lahan yang dipilih sudah terisi atau tidak dapat dibangun. Pilih slot lahan kosong lain.',
           },
           { status: 409 }
         );

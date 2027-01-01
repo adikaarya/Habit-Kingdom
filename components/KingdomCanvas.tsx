@@ -89,6 +89,7 @@ interface KingdomCanvasProps {
 type VillagerLifeState =
   | 'entering'
   | 'roaming'
+  | 'idle'
   | 'walking_to_door'
   | 'visiting'
   | 'exiting';
@@ -101,10 +102,11 @@ interface VillagerEntity {
   targetX: number;
   facing: 1 | -1;
   speed: number;
-  bobPhase: number;
+  walkFrameAccum: number;
+  idleTimer: number;
   bubbleText: string | null;
   bubbleTimer: number;
-  nextBubbleDelay: number;
+  bubbleMaxDuration: number;
   roamTimeLeft: number;
   visitTimer: number;
   visitDoor: BuildingDoorInfo | null;
@@ -388,7 +390,18 @@ const LANTERN_POSITIONS = [
 
 const BANNER_POSITIONS = [-950, -542, -166, 166, 542, 950];
 
+const WALK_FRAME_W = 38;
+const WALK_FRAME_H = 48;
+const WALK_FRAME_ORDER = [1, 2, 3, 0] as const;
+const BUBBLE_DURATION = 3.5;
+const BUBBLE_FADE_IN = 0.25;
+const BUBBLE_FADE_OUT = 0.65;
+
 let nextVillagerId = 1;
+
+function pickCozySpeed(profileIdx: number): number {
+  return Number((16 + ((profileIdx * 1.9 + Math.random() * 2.2) % 8)).toFixed(2));
+}
 
 function spawnVillager(
   atGate: boolean,
@@ -406,41 +419,43 @@ function spawnVillager(
       x: spawnX,
       targetX: insideX,
       facing: enterLeft ? 1 : -1,
-      speed: 36 + (profileIdx % 4) * 5.5,
-      bobPhase: Math.random() * Math.PI * 2,
-      bubbleText: BUILDING_VISIT_BUBBLES.gate_enter[profileIdx % 2],
-      bubbleTimer: 3.1,
-      nextBubbleDelay: 5.5 + Math.random() * 5,
-      roamTimeLeft: 30 + Math.random() * 28,
+      speed: pickCozySpeed(profileIdx),
+      walkFrameAccum: (profileIdx * 0.7) % 4,
+      idleTimer: 0,
+      bubbleText: null,
+      bubbleTimer: 0,
+      bubbleMaxDuration: BUBBLE_DURATION,
+      roamTimeLeft: 32 + Math.random() * 28,
       visitTimer: 0,
       visitDoor: null,
       lastVisitedId: null,
-      visitCooldown: 3 + Math.random() * 5,
+      visitCooldown: 4 + Math.random() * 6,
       exitSide: enterLeft ? 1 : -1,
     };
   }
 
   const startX = -460 + (profileIdx * 104) % 920;
   const goRight = profileIdx % 2 === 0;
-  const targetX = Math.max(-980, Math.min(980, startX + (goRight ? 260 : -260)));
+  const targetX = Math.max(-980, Math.min(980, startX + (goRight ? 210 : -210)));
 
   return {
     id: nextVillagerId++,
     profile,
-    state: 'roaming',
+    state: profileIdx % 4 === 2 ? 'idle' : 'roaming',
     x: startX,
     targetX,
     facing: goRight ? 1 : -1,
-    speed: 30 + (profileIdx % 4) * 5,
-    bobPhase: Math.random() * Math.PI * 2,
-    bubbleText: profileIdx === 0 || profileIdx === 3 ? profile.speeches[0] : null,
-    bubbleTimer: profileIdx === 0 || profileIdx === 3 ? 3.5 : 0,
-    nextBubbleDelay: 3.2 + (profileIdx % 5) * 1.9,
-    roamTimeLeft: 24 + Math.random() * 34,
+    speed: pickCozySpeed(profileIdx),
+    walkFrameAccum: (profileIdx * 0.9) % 4,
+    idleTimer: profileIdx % 4 === 2 ? 2.0 + Math.random() * 2.5 : 0,
+    bubbleText: null,
+    bubbleTimer: 0,
+    bubbleMaxDuration: BUBBLE_DURATION,
+    roamTimeLeft: 28 + Math.random() * 34,
     visitTimer: 0,
     visitDoor: null,
     lastVisitedId: null,
-    visitCooldown: 2 + Math.random() * 5.5,
+    visitCooldown: 3 + Math.random() * 6,
     exitSide: profileIdx % 2 === 0 ? 1 : -1,
   };
 }
@@ -704,6 +719,8 @@ export default function KingdomCanvas({
   const sadUntilRef = useRef<number>(0);
   const lastEventIdRef = useRef<string | null>(null);
   const gateSpawnCooldownRef = useRef<number>(4);
+  const globalBubbleCooldownRef = useRef<number>(8);
+  const specialBubbleUntilRef = useRef<number>(0);
 
   // Smooth horizontal camera state (frame-rate independent exponential smoothing)
   const cameraRef = useRef<{
@@ -918,13 +935,17 @@ export default function KingdomCanvas({
         color: '#fda4af',
       });
       // Nearby villagers react immediately with sad empathetic chat bubbles!
+      specialBubbleUntilRef.current = Date.now() + 6500;
       const sorted = [...villagersRef.current].sort(
         (a, b) => Math.abs(a.x - wx) - Math.abs(b.x - wx)
       );
       sorted.slice(0, 2).forEach((v, idx) => {
+        const dur = 5.2 + idx * 0.6;
         v.bubbleText = SAD_BUBBLES[idx % SAD_BUBBLES.length];
-        v.bubbleTimer = 5.8 + idx * 0.7;
+        v.bubbleTimer = dur;
+        v.bubbleMaxDuration = dur;
       });
+      globalBubbleCooldownRef.current = 16 + Math.random() * 6;
       // Gently pan toward the affected building if off-center
       cameraRef.current.targetCamX = clampCamX(wx, cameraRef.current.targetZoom);
     } else if (activeEvent.kind === 'done' || activeEvent.kind === 'monument') {
@@ -953,6 +974,20 @@ export default function KingdomCanvas({
         maxLife: 2.0,
         color: '#fef08a',
       });
+      // Special check-in moment: nearest visible villager celebrates briefly
+      const nearest = [...villagersRef.current]
+        .filter((v) => v.state !== 'visiting')
+        .sort((a, b) => Math.abs(a.x - wx) - Math.abs(b.x - wx))[0];
+      if (nearest) {
+        specialBubbleUntilRef.current = Date.now() + 4200;
+        nearest.bubbleText =
+          activeEvent.kind === 'monument'
+            ? 'MasyaAllah, Monumen!'
+            : nearest.profile.speeches[0];
+        nearest.bubbleTimer = BUBBLE_DURATION;
+        nearest.bubbleMaxDuration = BUBBLE_DURATION;
+        globalBubbleCooldownRef.current = 14 + Math.random() * 8;
+      }
     } else if (activeEvent.kind === 'create') {
       const dustColors = ['#fde68a', '#e5d5bc', '#ffffff', '#86efac'];
       for (let i = 0; i < 20; i++) {
@@ -976,6 +1011,16 @@ export default function KingdomCanvas({
         maxLife: 1.9,
         color: '#bbf7d0',
       });
+      const nearest = [...villagersRef.current]
+        .filter((v) => v.state !== 'visiting')
+        .sort((a, b) => Math.abs(a.x - wx) - Math.abs(b.x - wx))[0];
+      if (nearest) {
+        specialBubbleUntilRef.current = Date.now() + 4000;
+        nearest.bubbleText = 'Wah, bangunan baru!';
+        nearest.bubbleTimer = BUBBLE_DURATION;
+        nearest.bubbleMaxDuration = BUBBLE_DURATION;
+        globalBubbleCooldownRef.current = 14 + Math.random() * 8;
+      }
       cameraRef.current.targetCamX = clampCamX(wx, cameraRef.current.targetZoom);
     }
   }, [activeEvent, clampCamX]);
@@ -1788,8 +1833,9 @@ export default function KingdomCanvas({
 
       hitBoxesRef.current = nextHitBoxes;
 
-      // 4h. Living Nusantara Chibi Villagers (FSM AI: Enter Gate -> Roam -> Visit Door -> Exit Gate)
+      // 4h. Living Nusantara Chibi Villagers (FSM AI: Enter Gate -> Roam <-> Idle -> Visit Door -> Exit Gate)
       const isSadMode = Date.now() < sadUntilRef.current;
+      const isSpecialMoment = Date.now() < specialBubbleUntilRef.current;
 
       // Scale villager population dynamically as buildings grow!
       gateSpawnCooldownRef.current -= dt;
@@ -1800,8 +1846,27 @@ export default function KingdomCanvas({
         villagersRef.current.push(
           spawnVillager(true, nextVillagerId)
         );
-        gateSpawnCooldownRef.current = 2.6;
+        gateSpawnCooldownRef.current = 3.4;
       }
+
+      // Tick global sparse dialogue cooldown (14-22s between normal bubbles)
+      globalBubbleCooldownRef.current -= dt;
+      let hasActiveBubble = villagersRef.current.some(
+        (u) => Boolean(u.bubbleText && u.bubbleTimer > 0)
+      );
+
+      const tryTriggerBubble = (
+        v: VillagerEntity,
+        text: string,
+        duration = BUBBLE_DURATION
+      ) => {
+        if (hasActiveBubble || globalBubbleCooldownRef.current > 0) return;
+        v.bubbleText = text;
+        v.bubbleTimer = duration;
+        v.bubbleMaxDuration = duration;
+        hasActiveBubble = true;
+        globalBubbleCooldownRef.current = 14 + Math.random() * 8;
+      };
 
       const pickRandomDoor = (v: VillagerEntity): BuildingDoorInfo | null => {
         if (doors.length === 0) return null;
@@ -1815,37 +1880,31 @@ export default function KingdomCanvas({
         vy: number;
         text: string;
         isSad: boolean;
+        alpha: number;
       }[] = [];
 
+      const onScreenIdleOrWalk: VillagerEntity[] = [];
+
       for (const v of villagersRef.current) {
-        v.bobPhase += dt * (v.state === 'visiting' ? 0 : 10);
         if (v.visitCooldown > 0) v.visitCooldown -= dt;
 
-        // Manage bubble timer
+        // Tick active bubble timer
         if (v.bubbleTimer > 0) {
           v.bubbleTimer -= dt;
-          if (v.bubbleTimer <= 0) v.bubbleText = null;
-        } else {
-          v.nextBubbleDelay -= dt;
-          if (v.nextBubbleDelay <= 0 && v.state !== 'visiting') {
-            v.bubbleText = isSadMode
-              ? SAD_BUBBLES[v.id % SAD_BUBBLES.length]
-              : v.profile.speeches[
-                  Math.floor(Math.random() * v.profile.speeches.length)
-                ];
-            v.bubbleTimer = 3.2;
-            v.nextBubbleDelay = 7 + Math.random() * 8;
+          if (v.bubbleTimer <= 0) {
+            v.bubbleText = null;
+            v.bubbleTimer = 0;
           }
         }
 
         if (v.state === 'visiting') {
           v.visitTimer -= dt;
           // Small activity glint over doorway while villager is inside
-          if (v.visitDoor && Math.sin(t * 9 + v.id) > 0.2) {
+          if (v.visitDoor && Math.sin(t * 7 + v.id) > 0.25) {
             actx.fillStyle = '#fff5b8';
             actx.fillRect(
-              Math.round(v.visitDoor.worldX + Math.sin(t * 5 + v.id) * 10),
-              Math.round(GROUND_Y - 26 - Math.abs(Math.cos(t * 6 + v.id)) * 12),
+              Math.round(v.visitDoor.worldX + Math.sin(t * 4 + v.id) * 9),
+              Math.round(GROUND_Y - 26 - Math.abs(Math.cos(t * 5 + v.id)) * 10),
               3,
               3
             );
@@ -1853,117 +1912,206 @@ export default function KingdomCanvas({
           if (v.visitTimer <= 0) {
             const cat = v.visitDoor?.category ?? 'palace';
             const lines = BUILDING_VISIT_BUBBLES[cat];
-            if (!isSadMode && lines?.length) {
-              v.bubbleText = lines[Math.floor(Math.random() * lines.length)];
-              v.bubbleTimer = 3.6;
-              v.nextBubbleDelay = 8 + Math.random() * 5;
+            // Priority 1: Meaningful dialogue right after stepping out of a habit building
+            if (!isSadMode && lines?.length && v.x >= visLeft && v.x <= visRight) {
+              tryTriggerBubble(
+                v,
+                lines[Math.floor(Math.random() * lines.length)],
+                BUBBLE_DURATION
+              );
             }
             v.lastVisitedId = v.visitDoor?.id ?? null;
             v.visitDoor = null;
-            v.visitCooldown = 8 + Math.random() * 9;
+            v.visitCooldown = 12 + Math.random() * 10;
             v.state = 'roaming';
             v.targetX = Math.max(
               -980,
-              Math.min(980, v.x + (Math.random() > 0.5 ? 240 : -240))
+              Math.min(980, v.x + (Math.random() > 0.5 ? 210 : -210))
             );
           }
           continue;
         }
 
-        // Move horizontally along the flat stone road
-        const dx = v.targetX - v.x;
-        const step = v.speed * dt;
-        if (Math.abs(dx) > Math.max(4, step)) {
-          v.facing = dx > 0 ? 1 : -1;
-          v.x += v.facing * step;
-        } else {
-          v.x = v.targetX;
-          if (v.state === 'entering') {
-            v.state = 'roaming';
-            const door = pickRandomDoor(v);
-            if (door) {
-              v.state = 'walking_to_door';
-              v.visitDoor = door;
-              v.targetX = door.worldX;
-            } else {
-              v.targetX = (Math.random() - 0.5) * 900;
-            }
-          } else if (v.state === 'walking_to_door') {
-            v.state = 'visiting';
-            v.visitTimer = 2.2 + Math.random() * 1.8;
-            continue;
-          } else if (v.state === 'exiting') {
-            // Seamlessly re-enter from left or right Gapura!
-            const reenterLeft = Math.random() > 0.5;
-            v.x = reenterLeft ? -FORT_OFFSET - 115 : FORT_OFFSET + 115;
-            v.targetX = reenterLeft ? -FORT_OFFSET + 180 : FORT_OFFSET - 180;
-            v.facing = reenterLeft ? 1 : -1;
-            v.state = 'entering';
-            v.roamTimeLeft = 30 + Math.random() * 28;
-            v.bubbleText =
-              BUILDING_VISIT_BUBBLES.gate_enter[Math.floor(Math.random() * 2)];
-            v.bubbleTimer = 3.0;
-          } else {
-            // Roaming finished segment
-            v.roamTimeLeft -= 5;
+        let isWalking = false;
+
+        if (v.state === 'idle') {
+          v.idleTimer -= dt;
+          if (v.idleTimer <= 0) {
+            // Choose next cozy action after resting
             if (v.roamTimeLeft <= 0) {
               v.state = 'exiting';
               v.exitSide = v.x < 0 ? -1 : 1;
               v.targetX =
                 v.exitSide === -1 ? -FORT_OFFSET - 120 : FORT_OFFSET + 120;
-              v.bubbleText =
-                BUILDING_VISIT_BUBBLES.gate_exit[Math.floor(Math.random() * 2)];
-              v.bubbleTimer = 2.8;
-            } else if (v.visitCooldown <= 0 && Math.random() < 0.58) {
+              if (!isSadMode && v.x >= visLeft && v.x <= visRight) {
+                tryTriggerBubble(
+                  v,
+                  BUILDING_VISIT_BUBBLES.gate_exit[Math.floor(Math.random() * 2)]
+                );
+              }
+            } else if (v.visitCooldown <= 0 && Math.random() < 0.62) {
               const door = pickRandomDoor(v);
               if (door) {
                 v.state = 'walking_to_door';
                 v.visitDoor = door;
                 v.targetX = door.worldX;
+              } else {
+                v.state = 'roaming';
+                v.targetX = Math.max(
+                  -980,
+                  Math.min(980, v.x + (Math.random() * 380 - 190))
+                );
               }
             } else {
+              v.state = 'roaming';
               v.targetX = Math.max(
-                -990,
-                Math.min(990, v.x + (Math.random() * 520 - 260))
+                -980,
+                Math.min(980, v.x + (Math.random() * 380 - 190))
               );
+            }
+          }
+        } else {
+          // Move horizontally at cozy speed (16-24 px/s) with synced 4-5 FPS walk cycle
+          const dx = v.targetX - v.x;
+          const step = v.speed * dt;
+          if (Math.abs(dx) > Math.max(2, step)) {
+            isWalking = true;
+            v.facing = dx >= 0 ? 1 : -1;
+            v.x += v.facing * step;
+            const walkFps = 4.0 + ((v.speed - 16) / 8) * 1.1; // 4.0..5.1 FPS
+            v.walkFrameAccum = (v.walkFrameAccum + dt * walkFps) % 4;
+          } else {
+            v.x = v.targetX;
+            if (v.state === 'entering') {
+              // Priority 2: Gate crossing moment
+              if (!isSadMode && v.x >= visLeft && v.x <= visRight) {
+                tryTriggerBubble(
+                  v,
+                  BUILDING_VISIT_BUBBLES.gate_enter[Math.floor(Math.random() * 2)]
+                );
+              }
+              const door = pickRandomDoor(v);
+              if (door) {
+                v.state = 'walking_to_door';
+                v.visitDoor = door;
+                v.targetX = door.worldX;
+              } else {
+                v.state = 'roaming';
+                v.targetX = (Math.random() - 0.5) * 860;
+              }
+            } else if (v.state === 'walking_to_door') {
+              v.state = 'visiting';
+              v.visitTimer = 2.6 + Math.random() * 2.0;
+              continue;
+            } else if (v.state === 'exiting') {
+              // Seamlessly re-enter from left or right Gapura!
+              const reenterLeft = Math.random() > 0.5;
+              v.x = reenterLeft ? -FORT_OFFSET - 115 : FORT_OFFSET + 115;
+              v.targetX = reenterLeft ? -FORT_OFFSET + 180 : FORT_OFFSET - 180;
+              v.facing = reenterLeft ? 1 : -1;
+              v.state = 'entering';
+              v.roamTimeLeft = 32 + Math.random() * 28;
+            } else {
+              // Finished a roaming segment: pause naturally (2-5s) ~55% of the time
+              v.roamTimeLeft -= 6;
+              if (Math.random() < 0.55) {
+                v.state = 'idle';
+                v.idleTimer = 2.0 + Math.random() * 3.0;
+              } else if (v.roamTimeLeft <= 0) {
+                v.state = 'exiting';
+                v.exitSide = v.x < 0 ? -1 : 1;
+                v.targetX =
+                  v.exitSide === -1 ? -FORT_OFFSET - 120 : FORT_OFFSET + 120;
+              } else if (v.visitCooldown <= 0 && Math.random() < 0.58) {
+                const door = pickRandomDoor(v);
+                if (door) {
+                  v.state = 'walking_to_door';
+                  v.visitDoor = door;
+                  v.targetX = door.worldX;
+                }
+              } else {
+                v.targetX = Math.max(
+                  -980,
+                  Math.min(980, v.x + (Math.random() * 380 - 190))
+                );
+              }
             }
           }
         }
 
         if (v.x < visLeft || v.x > visRight) continue;
+        onScreenIdleOrWalk.push(v);
 
-        const img = spritesRef.current[v.profile.spriteKey];
-        const bob = Math.abs(Math.sin(v.bobPhase)) * 2;
-        const vy = GROUND_Y - bob;
-
-        // Soft contact shadow under villager feet
+        // Grounded oval contact shadow (completely stationary on stone road!)
         actx.fillStyle = 'rgba(35, 27, 46, 0.30)';
         actx.beginPath();
         actx.ellipse(Math.round(v.x), GROUND_Y + 1, 9, 3, 0, 0, Math.PI * 2);
         actx.fill();
 
-        if (img) {
-          actx.save();
-          actx.translate(Math.round(v.x), Math.round(vy));
-          if (v.facing === -1) actx.scale(-1, 1);
-          actx.drawImage(img, -15, -36, 30, 38);
-          actx.restore();
-        }
+        const walkSheet = spritesRef.current[v.profile.walkSpriteKey];
+        const fallbackImg = spritesRef.current[v.profile.spriteKey];
+        const frameIdx = isWalking
+          ? WALK_FRAME_ORDER[Math.floor(v.walkFrameAccum) % 4]
+          : 0; // Neutral standing pose while idle
 
-        // Tiny blue tear droplet during Bulldoze sad state
+        // Single unified transform block: ALL parts (legs, body, head, accessories, tear)
+        // share the exact same facing direction (+1 right / -1 left).
+        actx.save();
+        actx.translate(Math.round(v.x), GROUND_Y);
+        actx.scale(v.facing, 1);
+        if (walkSheet && walkSheet.width >= WALK_FRAME_W * 4) {
+          actx.drawImage(
+            walkSheet,
+            frameIdx * WALK_FRAME_W,
+            0,
+            WALK_FRAME_W,
+            WALK_FRAME_H,
+            -15,
+            -36,
+            30,
+            38
+          );
+        } else if (fallbackImg) {
+          actx.drawImage(fallbackImg, -15, -36, 30, 38);
+        }
+        // Tiny blue tear droplet during Bulldoze sad state (same local facing space!)
         if (isSadMode && Math.sin(t * 7 + v.id) > -0.2) {
           actx.fillStyle = '#60a5fa';
-          actx.fillRect(Math.round(v.x + v.facing * 5), Math.round(vy - 24), 2, 3);
+          actx.fillRect(5, -24, 2, 3);
         }
+        actx.restore();
 
         if (v.bubbleText && v.bubbleTimer > 0) {
+          const elapsed = v.bubbleMaxDuration - v.bubbleTimer;
+          const fadeIn = Math.min(1, elapsed / BUBBLE_FADE_IN);
+          const fadeOut = Math.min(1, v.bubbleTimer / BUBBLE_FADE_OUT);
+          const alpha = Math.max(0, Math.min(1, Math.min(fadeIn, fadeOut)));
           visibleBubbles.push({
             vx: v.x,
-            vy: vy - 41,
+            vy: GROUND_Y - 41,
             text: v.bubbleText,
-            isSad: isSadMode,
+            isSad: isSadMode || isSpecialMoment && v.bubbleText.startsWith('Sayang'),
+            alpha,
           });
         }
+      }
+
+      // Rare ambient speech ONLY when no meaningful event happened for a while (cooldown <= -4)
+      if (
+        !hasActiveBubble &&
+        globalBubbleCooldownRef.current <= -4 &&
+        onScreenIdleOrWalk.length > 0
+      ) {
+        const speaker =
+          onScreenIdleOrWalk[
+            Math.floor(Math.random() * onScreenIdleOrWalk.length)
+          ];
+        const text = isSadMode
+          ? SAD_BUBBLES[speaker.id % SAD_BUBBLES.length]
+          : speaker.profile.speeches[
+              Math.floor(Math.random() * speaker.profile.speeches.length)
+            ];
+        tryTriggerBubble(speaker, text, BUBBLE_DURATION);
       }
 
       // 4i. Truce protective sky shimmer dome over Istana
@@ -2162,8 +2310,8 @@ export default function KingdomCanvas({
       // PASS 3: CRISP SCREEN-SPACE UI OVERLAYS (NOT REFLECTED)
       // ================================================================
 
-      // Villager contextual chat bubbles (max 2 mobile / 3 desktop, ZERO overlap!)
-      const maxBubbles = width < 520 ? 2 : 3;
+      // Villager contextual chat bubbles (max 1 calm ambient / max 2 during special event, smooth fade!)
+      const maxBubbles = isSpecialMoment ? 2 : 1;
       const placedRects: BubbleRect[] = [];
       let shownBubbles = 0;
 
@@ -2198,6 +2346,7 @@ export default function KingdomCanvas({
         shownBubbles += 1;
 
         ctx.save();
+        ctx.globalAlpha = b.alpha;
         ctx.fillStyle = 'rgba(35, 27, 46, 0.25)';
         ctx.fillRect(bx + 1, by + 2, bw, bh);
         ctx.fillStyle = b.isSad ? '#eef2ff' : '#fffdf8';

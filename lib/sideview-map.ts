@@ -58,6 +58,7 @@ export interface BuildingDoorInfo {
 export interface VillagerProfile {
   id: string;
   spriteKey: string;
+  walkSpriteKey: string;
   label: string;
   speeches: string[];
 }
@@ -355,60 +356,70 @@ export const VILLAGER_PROFILES: VillagerProfile[] = [
   {
     id: 'hijab',
     spriteKey: 'villagers/hijab',
+    walkSpriteKey: 'villagers/hijab_walk',
     label: 'Ibu Berkerudung',
     speeches: ['Alhamdulillah!', 'MasyaAllah, makmur!', 'Adem banget kotanya!'],
   },
   {
     id: 'peci',
     spriteKey: 'villagers/peci',
+    walkSpriteKey: 'villagers/peci_walk',
     label: 'Bapak Pecian',
     speeches: ['Berkah hari ini!', 'Rukun terus ya!', 'Semangat Baginda!'],
   },
   {
     id: 'farmer',
     spriteKey: 'villagers/farmer',
+    walkSpriteKey: 'villagers/farmer_walk',
     label: 'Petani Caping',
     speeches: ['Panen melimpah!', 'Air sungainya jernih!', 'Makmur terus!'],
   },
   {
     id: 'merchant',
     spriteKey: 'villagers/merchant',
+    walkSpriteKey: 'villagers/merchant_walk',
     label: 'Pedagang Pasar',
     speeches: ['Laris manis!', 'Mampir ke pasar yuk!', 'Rezeki lancar!'],
   },
   {
     id: 'batik_youth',
     spriteKey: 'villagers/batik_youth',
+    walkSpriteKey: 'villagers/batik_youth_walk',
     label: 'Pemuda Batik',
     speeches: ['Keren banget kerajaannya!', 'Semangat berkarya!', 'Maju terus!'],
   },
   {
     id: 'kid',
     spriteKey: 'villagers/kid',
+    walkSpriteKey: 'villagers/kid_walk',
     label: 'Anak Kecil',
     speeches: ['Asyik main!', 'Lihat refleksi airnya!', 'Istananya megah!'],
   },
   {
     id: 'guard',
     spriteKey: 'villagers/guard',
+    walkSpriteKey: 'villagers/guard_walk',
     label: 'Prajurit Penjaga',
     speeches: ['Kerajaan aman!', 'Gerbang terjaga!', 'Siap membela Baginda!'],
   },
   {
     id: 'santri',
     spriteKey: 'villagers/santri',
+    walkSpriteKey: 'villagers/santri_walk',
     label: 'Pelajar Santri',
     speeches: ['Ilmu bermanfaat!', 'Yuk belajar bareng!', 'Tenang sekali!'],
   },
   {
     id: 'artisan',
     spriteKey: 'villagers/artisan',
+    walkSpriteKey: 'villagers/artisan_walk',
     label: 'Pengrajin',
     speeches: ['Kayunya kokoh!', 'Siap membangun lagi!', 'Hasil rapi!'],
   },
   {
     id: 'jamu',
     spriteKey: 'villagers/jamu',
+    walkSpriteKey: 'villagers/jamu_walk',
     label: 'Penjual Jamu',
     speeches: ['Jamu segar, yuk!', 'Biar badan bugar!', 'Sehat selalu!'],
   },
@@ -475,6 +486,16 @@ export const ALL_SIDEVIEW_SPRITE_KEYS = [
   'villagers/santri',
   'villagers/artisan',
   'villagers/jamu',
+  'villagers/peci_walk',
+  'villagers/hijab_walk',
+  'villagers/merchant_walk',
+  'villagers/guard_walk',
+  'villagers/farmer_walk',
+  'villagers/kid_walk',
+  'villagers/batik_youth_walk',
+  'villagers/santri_walk',
+  'villagers/artisan_walk',
+  'villagers/jamu_walk',
 ] as const;
 
 export const ALL_SPRITE_KEYS = ALL_SIDEVIEW_SPRITE_KEYS;

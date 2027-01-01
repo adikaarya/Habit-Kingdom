@@ -92,7 +92,7 @@ export async function PATCH(
           return NextResponse.json(
             {
               error:
-                'Petak tersebut sudah terisi atau tidak dapat dibangun. Pilih petak rumput hijau.',
+                'Slot lahan tersebut sudah terisi atau tidak dapat dibangun. Pilih slot lahan kosong lain.',
             },
             { status: 409 }
           );
@@ -117,7 +117,7 @@ export async function PATCH(
           return NextResponse.json(
             {
               error:
-                'Tidak ada petak rumput kosong tersisa di peta. Pindahkan atau bongkar salah satu bangunan terlebih dahulu.',
+                'Tidak ada slot lahan kosong tersisa di peta. Pindahkan atau bongkar salah satu bangunan terlebih dahulu.',
             },
             { status: 409 }
           );
